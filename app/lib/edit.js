@@ -276,6 +276,28 @@ export function setOptimizeEnabled(model, enabled, stash) {
 /** Default number of points of search A (SPEC_ETAPPE4 5). */
 export const DEFAULT_OPTIMIZE_POINTS = 11;
 
+/** Minimum slip body weight in kN/m (SPEC_ETAPPE5 5, 11.2): empty stores null. */
+export function setSearchMinWeight(model, parsed) {
+  if (!isObject(model.search)) return;
+  model.search.minWeight = parsed.ok ? parsed.value : null;
+}
+
+/**
+ * Entry or exit x range of the search (SPEC_ETAPPE5 5, 11.2).
+ * Both bounds empty -> null; one bound empty -> { xMin, xMax } with null on the empty side
+ * so validateModel reports E_SEARCH_INVALID on search.entry / search.exit.
+ */
+export function setSearchRange(model, key, bound, parsed) {
+  if (!isObject(model.search) || (key !== 'entry' && key !== 'exit') || (bound !== 'xMin' && bound !== 'xMax')) return;
+  const cur = isObject(model.search[key]) ? model.search[key] : { xMin: null, xMax: null };
+  const next = {
+    xMin: cur.xMin === undefined ? null : cur.xMin,
+    xMax: cur.xMax === undefined ? null : cur.xMax,
+  };
+  next[bound] = parsed.ok ? parsed.value : null;
+  model.search[key] = next.xMin === null && next.xMax === null ? null : next;
+}
+
 // ---------- tension crack (SPEC_ETAPPE4 6, 11) ----------
 
 /** Switch the tension crack on or off; depth and water fill stay in the session. Empty values: the core reports them. */

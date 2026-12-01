@@ -2,7 +2,7 @@
 
 import { h, numberInput, textInput, selectInput, selectField, numberField, checkbox } from './widgets.js';
 import { editableTable } from './table.js';
-import { setNumber, setText, setMethod, setSearchEnabled, setOptimizeEnabled, insertSurfaceAfter, deleteAt, setSurfaceType, surfaceKindOf, surfaceStashKey, surfacePoints } from '../lib/edit.js';
+import { setNumber, setText, setMethod, setSearchEnabled, setOptimizeEnabled, setSearchMinWeight, setSearchRange, insertSurfaceAfter, deleteAt, setSurfaceType, surfaceKindOf, surfaceStashKey, surfacePoints } from '../lib/edit.js';
 import { gammaEditable } from '../lib/paths.js';
 import { pointTable } from './sections-model.js';
 
@@ -105,6 +105,31 @@ export function buildSearch(ctx) {
       get: (m) => m.search?.optimize?.points, set: (m, p) => setNumber(m, ['search', 'optimize', 'points'], p),
     }));
   }
+  // search restrictions (SPEC_ETAPPE5 11.2): minimum slip body weight, entry x range, exit x range
+  nodes.push(
+    numberField(ctx, {
+      label: ctx.t('ui.search.minWeight'), unit: 'kN/m', path: 'search.minWeight',
+      get: (m) => m.search?.minWeight, set: (m, p) => setSearchMinWeight(m, p),
+    }),
+    h('p', { class: 'hint', text: ctx.t('ui.search.minWeightHint') }),
+  );
+  const rangeFieldset = (key, legendKey, hintKey) => h('fieldset', { class: 'grid-fields', 'data-path': `search.${key}` }, [
+    h('legend', { text: ctx.t(legendKey) }),
+    numberField(ctx, {
+      label: ctx.t('ui.search.xFrom'), unit: 'm', path: `search.${key}.xMin`,
+      get: (m) => m.search?.[key]?.xMin, set: (m, p) => setSearchRange(m, key, 'xMin', p),
+    }),
+    numberField(ctx, {
+      label: ctx.t('ui.search.xTo'), unit: 'm', path: `search.${key}.xMax`,
+      get: (m) => m.search?.[key]?.xMax, set: (m, p) => setSearchRange(m, key, 'xMax', p),
+    }),
+    h('p', { class: 'hint', text: ctx.t(hintKey) }),
+    h('span', { class: 'field-error', hidden: true }),
+  ]);
+  nodes.push(
+    rangeFieldset('entry', 'ui.search.entry', 'ui.search.entryHint'),
+    rangeFieldset('exit', 'ui.search.exit', 'ui.search.exitHint'),
+  );
   return nodes;
 }
 

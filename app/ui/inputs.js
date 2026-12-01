@@ -5,8 +5,10 @@
 import { translate } from '../lib/i18n.js';
 import { SECTIONS, countBySection, sectionForPath, partialFactorsVisible, supportFactorsVisible } from '../lib/paths.js';
 import { supportCount } from '../lib/supports-edit.js';
+import { structureCount } from '../lib/structures-edit.js';
 import { formatNumber } from '../lib/numbers.js';
 import { buildProject, buildGround, buildBottom, buildMaterials, buildLayers, buildWater, buildLoads, buildSeismic, buildTensionCrack } from './sections-model.js';
+import { buildStructures } from './sections-structures.js';
 import { buildSupports } from './sections-supports.js';
 import { buildAnalysis, buildPartialFactors, buildSearch, buildSurfaces } from './sections-analysis.js';
 
@@ -16,6 +18,7 @@ const BUILDERS = {
   bottom: buildBottom,
   materials: buildMaterials,
   layers: buildLayers,
+  structures: buildStructures,
   water: buildWater,
   loads: buildLoads,
   supports: buildSupports,
@@ -36,7 +39,7 @@ const FOCUSABLE = 'input:not([readonly]), select, textarea, button';
  * onEdit     (mutate) apply an edit to the model (dirty, sketch, header)
  * onValidate (immediate) ask for a check of the model (after 300 ms, or at once)
  */
-export function createInputs({ root, getModel, getLang, onEdit, onValidate }) {
+export function createInputs({ root, getModel, getLang, onEdit, onValidate, onSearchToggle, onImportDxf }) {
   const invalid = new Map(); // path -> { text, code }: unreadable fields of this session
   const stash = {}; // last water line / search of this session, restored when switched on again
   let lastErrors = [];
@@ -48,6 +51,9 @@ export function createInputs({ root, getModel, getLang, onEdit, onValidate }) {
     const details = root.querySelector(`details[data-section="${id}"]`);
     return [id, { details, body: details.querySelector('.panel-body'), info: details.querySelector('.summary-info'), badge: details.querySelector('.summary-errors') }];
   }));
+  if (onSearchToggle) {
+    panels.search.details.addEventListener('toggle', () => onSearchToggle(panels.search.details.open));
+  }
 
   // ---------- marks ----------
 
@@ -108,6 +114,10 @@ export function createInputs({ root, getModel, getLang, onEdit, onValidate }) {
       case 'bottom': return typeof m.bottom === 'number' ? `${formatNumber(m.bottom)} m` : '';
       case 'materials': return m.materials && typeof m.materials === 'object' ? count(Object.keys(m.materials), 'ui.sum.material1', 'ui.sum.materials') : '';
       case 'layers': return count(m.layers, 'ui.sum.layer1', 'ui.sum.layers');
+      case 'structures': {
+        const n = structureCount(m);
+        return n === 0 ? '' : t(n === 1 ? 'ui.sum.structure1' : 'ui.sum.structures', { n });
+      }
       case 'water': return m.water === null || m.water === undefined ? t('ui.sum.off') : count(m.water, 'ui.sum.point1', 'ui.sum.points');
       case 'loads': return count(m.loads, 'ui.sum.load1', 'ui.sum.loads');
       case 'supports': {
@@ -160,6 +170,7 @@ export function createInputs({ root, getModel, getLang, onEdit, onValidate }) {
     edit,
     renderSections,
     revalidate: () => onValidate(true),
+    onImportDxf,
   };
 
   function findByPath(path) {
@@ -255,6 +266,7 @@ export function createInputs({ root, getModel, getLang, onEdit, onValidate }) {
     applyErrors,
     focusPath,
     refresh: () => { refreshSummaries(); refreshVisibility(); },
+    isSearchOpen: () => panels.search.details.open,
     inputErrors: () => [...invalid].map(([path, { code }]) => ({ code, message: '', path })),
   };
 }

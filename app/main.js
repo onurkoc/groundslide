@@ -12,22 +12,27 @@ import { renderMessages } from './ui/messages.js';
 import { initSplitter } from './ui/splitter.js';
 import { icon } from './ui/widgets.js';
 import { createInputs } from './ui/inputs.js';
+import { createDxfDialog } from './ui/dxf-dialog.js';
+import { appendDxfStructures } from './lib/structures-edit.js';
 import { createSketch } from './ui/sketch.js';
 import { createTabs } from './ui/tabs.js';
 import { createMenu } from './ui/menu.js';
 import { createHistory, snapshotModel, modelFromSnapshot } from './lib/history.js';
 import { fillPrintDocument, clearPrintDocument } from './ui/print-doc.js';
-import { documentHead, documentTable, documentSupports, withSupportFactors } from './lib/result-document.js';
+import { documentHead, documentTable, documentSupports, withSupportFactors, documentInputs, documentWalls } from './lib/result-document.js';
 import { documentVerification } from './lib/sia-verification.js';
 import { svgToPngBlob } from './ui/export-image.js';
 import { renderOverview } from './ui/result-overview.js';
 import { methodChoices, adoptableSurface } from './lib/result-view.js';
 import { adoptSurface } from './lib/edit.js';
 import { buildResultOverlay } from './lib/result-sketch.js';
+import { buildWallOverlays } from './lib/wall-sketch.js';
 import { renderSlices } from './ui/result-slices.js';
 import { renderSupports } from './ui/result-supports.js';
 import { resultHasSupportLists } from './lib/supports-result.js';
-import { resolveSurface } from './lib/slices-table.js';
+import { renderWallResult } from './ui/result-wall.js';
+import { resultHasWalls } from './lib/wall-result.js';
+import { resolveSurface, markStructureWeight } from './lib/slices-table.js';
 import { markBelowGround } from './lib/draw-snap.js';
 import { createRunController } from './lib/run-controller.js';
 import { initialResultState, reduceResult } from './lib/result-state.js';
@@ -71,6 +76,7 @@ export const getState = () => state;
 
 let inputs;
 let sketch;
+let dxfDialog;
 let controller;
 let mainTabs; // right side: Sketch | Result (not saved anywhere)
 let resultTabs; // inside Result: Overview, Slices, Messages
@@ -146,6 +152,7 @@ function renderResult() {
   renderRunTime();
   renderOverview($('panel-overview'), {
     result: state.result,
+    model: state.model,
     method: state.rs.method,
     lang: state.lang,
     onSelectMethod: (method) => dispatchResult({ type: 'select-method', method }),
@@ -153,6 +160,7 @@ function renderResult() {
   });
   renderSlicesPanel();
   renderSupportsPanel();
+  renderWallPanel();
   renderSketchResult();
 }
 
@@ -195,6 +203,14 @@ function renderSupportsPanel() {
   });
 }
 
+/** Tab "Wall" (SPEC_ETAPPE5 26): shown only when the result holds wall sliding checks. */
+function renderWallPanel() {
+  const has = resultHasWalls(state.result);
+  $('tab-wall').hidden = !has;
+  if (!has && resultTabs && resultTabs.current === 'wall') resultTabs.select('overview');
+  renderWallResult($('panel-wall'), { result: state.result, model: state.model, lang: state.lang });
+}
+
 let slicesRequest = null; // { key, promise } of the slice table that is being calculated
 
 /**
@@ -216,7 +232,8 @@ function ensureSlices() {
   };
   dispatchResult({ type: 'slices', key, data: { status: 'loading' } });
   const promise = controller.surface(model, wanted).then(
-    (surface) => {
+    (calculated) => {
+      const surface = markStructureWeight(calculated, model); // the column W_B of a model with structures (SPEC_ETAPPE5 13)
       if (stillWanted()) dispatchResult({ type: 'slices', key, data: surface.valid === true ? { status: 'ok', result: surface } : { status: 'invalid', result: surface } });
     },
     (error) => {
@@ -240,6 +257,7 @@ function ensureSlices() {
 function renderSketchResult() {
   const grid = state.model && state.model.search ? state.model.search.grid : null;
   const overlay = buildResultOverlay(state.result, { method: state.rs.method, contour: state.rs.contour, grid, tensionCrack: state.model ? state.model.tensionCrack : null });
+  if (overlay) overlay.walls = buildWallOverlays(state.result);
   // the governing method is chosen here and in the overview: both read state.rs.method and change it through the same action
   const methods = methodChoices(state.result);
   const methodChoice = methods.length ? { methods, method: state.rs.method, onChange: (method) => dispatchResult({ type: 'select-method', method }) } : null;
@@ -370,6 +388,7 @@ function renderAll() {
   renderToggles();
   inputs.render();
   sketch.relocalize();
+  if (dxfDialog) dxfDialog.refresh();
   renderHeader();
   renderRunButton();
   renderRunProgress();
@@ -633,8 +652,10 @@ function buildPrintDocument() {
     svgText,
     table: documentTable({ result: state.result, method: state.rs.method, target: state.rs.target, slices: state.rs.slices, t }),
     supports: documentSupports({ result: state.result, method: state.rs.method, target: state.rs.target, t }),
+    walls: documentWalls({ model: state.model, result: state.result, t }), // wall sliding (SPEC_ETAPPE5 26), null without wall
     verification: documentVerification({ model: state.model, result: state.result, method: state.rs.method, target: state.rs.target, t }), // mode sia only (SPEC_ETAPPE4 13b, 13e)
-    texts: { dateTime: t('ui.doc.dateTime'), method: t('ui.doc.method'), slices: t('ui.doc.slices'), supports: t('ui.doc.supports'), sketch: t('ui.doc.sketch'), licence: t('ui.doc.licence', { url: LICENCE_URL }) },
+    inputs: documentInputs({ model: state.model, t }), // structures and search restrictions (SPEC_ETAPPE5 13), null without them
+    texts: { dateTime: t('ui.doc.dateTime'), method: t('ui.doc.method'), slices: t('ui.doc.slices'), supports: t('ui.doc.supports'), structures: t('ui.doc.structures'), restrictions: t('ui.doc.restrictions'), sketch: t('ui.doc.sketch'), licence: t('ui.doc.licence', { url: LICENCE_URL }) },
   };
   doc.supports = withSupportFactors(doc.supports, state.model); // mode sia: two more columns γ_M and γ_A (SPEC_ETAPPE4 13b)
   fillPrintDocument($('print-doc'), doc);
@@ -702,13 +723,25 @@ controller = createRunController({
   onError: onRunError,
   onCancel: onRunCancel,
 });
+dxfDialog = createDxfDialog({
+  getLang: () => state.lang,
+  onApply: (items) => {
+    if (!items.length || state.running || !state.model) return;
+    let created = [];
+    sketchEdit.commit((m) => { created = appendDxfStructures(m, items); });
+    if (created.length) inputs.focusPath(`structures[${created[0].index}].id`);
+  },
+});
 inputs = createInputs({
   root: document,
   getModel: () => state.model,
   getLang: () => state.lang,
   onEdit: applyEdit,
   onValidate: scheduleValidation,
+  onSearchToggle: (open) => sketch.setSearchOpen(open),
+  onImportDxf: () => { if (!state.running && state.model) dxfDialog.open(); },
 });
+sketch.setSearchOpen(inputs.isSearchOpen());
 applyTheme();
 applyTranslations(document, state.lang);
 renderToggles();

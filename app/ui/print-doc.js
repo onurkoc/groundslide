@@ -9,11 +9,13 @@ import { h } from './widgets.js';
  *   svgText   the graphic of the export (ui/sketch-export.js), as SVG text
  *   table     lib/result-document.js documentTable()
  *   supports  lib/result-document.js documentSupports(): the table of the supports after the slice table, or null (left out)
+ *   walls     lib/result-document.js documentWalls(): the section "Sliding (SIA 267, ULS Type 2)", or null (left out)
  *   verification  lib/sia-verification.js documentVerification(): the section "Verification SIA 267" after the graphic (mode sia), or null
- *   texts     { slices, supports, sketch, licence }: headings of the tables, alternative text of the graphic, the line with the name,
- *             the kind of method and the licence (SPEC_ETAPPE4 13a)
+ *   inputs    lib/result-document.js documentInputs(): structures and search restrictions at the end, or null (left out)
+ *   texts     { slices, supports, structures, restrictions, sketch, licence }: headings of the tables, alternative text of the graphic,
+ *             the line with the name, the kind of method and the licence (SPEC_ETAPPE4 13a)
  */
-export function fillPrintDocument(container, { head, svgText, table, supports = null, verification = null, texts }) {
+export function fillPrintDocument(container, { head, svgText, table, supports = null, walls = null, verification = null, inputs = null, texts }) {
   const meta = h('dl', { class: 'pd-meta' });
   const add = (label, value, cls) => meta.append(h('dt', { text: label }), h('dd', { text: value, class: cls || null }));
   add(texts.dateTime, head.dateTime);
@@ -33,6 +35,10 @@ export function fillPrintDocument(container, { head, svgText, table, supports = 
   }
   // the verification (mode sia) stands right after the graphic, before the slice table (SPEC_ETAPPE4 13b)
   const parts = [header, figure, verification ? verificationSection(verification) : null, tableSection(table, texts), supports ? supportsSection(supports, texts) : null];
+  if (walls && table.kind === 'none') parts[3] = null;
+  if (walls) parts.push(wallsSection(walls));
+  // open question (order 34): the spec does not say where the inputs stand (SPEC_ETAPPE5 13); at the end, the order above stays as it was
+  if (inputs) parts.push(inputsSection(inputs, texts));
   const foot = h('p', { class: 'pd-foot' }, [h('span', { text: texts.licence })]);
 
   // a table with a footer group: the footer is repeated at the bottom of every printed page
@@ -64,11 +70,102 @@ function supportsSection(table, texts) {
   return h('section', { class: 'pd-section' }, parts);
 }
 
+/** Structures and search restrictions (SPEC_ETAPPE5 13), each part only when the model has it. */
+function inputsSection(inputs, texts) {
+  const parts = [];
+  if (inputs.structures) {
+    const { head, rows, numeric } = inputs.structures;
+    parts.push(h('section', { class: 'pd-section pd-structures' }, [
+      h('h2', { text: texts.structures }),
+      h('table', { class: 'pd-table' }, [
+        h('thead', {}, [h('tr', {}, head.map((text, i) => h('th', { scope: 'col', class: numeric[i] ? 'num' : 'txt', text })))]),
+        h('tbody', {}, rows.map((row) => h('tr', {}, row.map((text, i) => h('td', { class: numeric[i] ? 'num' : 'txt', text }))))),
+      ]),
+    ]));
+  }
+  if (inputs.restrictions.length) {
+    const list = h('dl', { class: 'pd-meta' });
+    for (const r of inputs.restrictions) list.append(h('dt', { text: r.label }), h('dd', { text: r.value, class: 'num' }));
+    parts.push(h('section', { class: 'pd-section pd-restrictions' }, [h('h2', { text: texts.restrictions }), list]));
+  }
+  return h('div', { class: 'pd-inputs' }, parts);
+}
+
+/** Compact table helper for print sections. */
+function printTable(data, cls = 'pd-table') {
+  return h('table', { class: cls }, [
+    h('thead', {}, [h('tr', {}, data.head.map((text, i) => h('th', { scope: 'col', class: data.numeric[i] ? 'num' : 'txt', text })))]),
+    h('tbody', {}, data.rows.map((row) => h('tr', {}, row.map((text, i) => h('td', { class: data.numeric[i] ? 'num' : 'txt', text }))))),
+  ]);
+}
+
+/** Section "Sliding (SIA 267, ULS Type 2)" (SPEC_ETAPPE5 26, order 36): inputs, factors, forces, base joint & check per wall. */
+function wallsSection(docWalls) {
+  const { labels } = docWalls;
+  const parts = [h('h2', { text: docWalls.title })];
+  for (const w of docWalls.walls) {
+    const wallParts = [h('h3', { text: w.name ? `${w.id} – ${w.name}` : w.id })];
+
+    // Wall inputs
+    const inList = h('dl', { class: 'pd-meta' });
+    for (const e of w.inputs.entries) inList.append(h('dt', { text: e.label }), h('dd', { text: e.value }));
+    wallParts.push(h('h4', { text: labels.inputs }), inList);
+
+    // GZ Typ 2 factors table
+    wallParts.push(
+      h('h4', { text: labels.factors }),
+      h('table', { class: 'pd-table pd-factors' }, [
+        h('thead', {}, [h('tr', {}, w.inputs.factors.head.map((text) => h('th', { scope: 'col', class: 'num', text })))]),
+        h('tbody', {}, [h('tr', {}, w.inputs.factors.values.map((text) => h('td', { class: 'num', text })))]),
+      ]),
+    );
+
+    if (w.inputs.extraLoads) {
+      wallParts.push(h('h4', { text: labels.extraLoads }), printTable(w.inputs.extraLoads));
+    }
+
+    if (w.issue) {
+      wallParts.push(h('p', { class: 'pd-note' }, [h('span', { class: 'code', text: w.issue.code }), document.createTextNode(` ${w.issue.text}`)]));
+    }
+
+    if (w.kh) {
+      wallParts.push(h('h4', { text: labels.kh }), printTable(w.kh));
+    }
+
+    if (w.pressure) {
+      wallParts.push(h('h4', { text: labels.pressure }), printTable(w.pressure));
+    }
+
+    if (w.forces) {
+      wallParts.push(h('h4', { text: labels.forces }), printTable(w.forces));
+    }
+
+    // Base joint & sliding verification summary
+    const sumList = h('dl', { class: 'pd-meta' });
+    for (const e of w.summary.entries) sumList.append(h('dt', { text: e.label }), h('dd', { class: 'num', text: e.value }));
+    if (w.summary.verdict) sumList.append(h('dt', { text: labels.verdict }), h('dd', { class: 'pd-verdict', text: w.summary.verdict.text }));
+    wallParts.push(h('h4', { text: labels.verification }), sumList);
+
+    if (w.warnings.length) {
+      wallParts.push(
+        h('h4', { text: labels.warnings }),
+        h('ul', { class: 'pd-warnings' }, w.warnings.map((item) => h('li', {}, [
+          h('span', { class: 'code', text: item.code }),
+          document.createTextNode(` ${item.text}`),
+        ]))),
+      );
+    }
+
+    parts.push(h('div', { class: 'pd-wall-item' }, wallParts));
+  }
+  return h('section', { class: 'pd-section pd-walls' }, parts);
+}
+
 function tableSection(table, texts) {
   const parts = [h('h2', { text: texts.slices })];
   if (table.which) parts.push(h('p', { class: 'pd-which', text: `${table.which} – ${table.circle}` }));
   if (table.kind === 'table') {
-    parts.push(h('table', { class: 'pd-table' }, [
+    parts.push(h('table', { class: table.narrow ? 'pd-table pd-narrow' : 'pd-table' }, [
       h('thead', {}, [h('tr', {}, table.head.map((text, i) => h('th', { scope: 'col', class: i === 0 ? 'idx' : 'num', text })))]),
       h('tbody', {}, table.rows.map((row) => h('tr', {}, row.map((text, i) => h('td', { class: i === 0 ? 'idx' : 'num', text }))))),
     ]));

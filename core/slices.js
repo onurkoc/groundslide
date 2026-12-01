@@ -10,11 +10,14 @@
 import { withEffectiveLayerTops } from './layers.js';
 
 import {
+  STRUCTURE_TOUCH_TOL,
   arcHeight,
   circlePolylineIntersections,
   heightAt,
   linearOn,
   polygonAreaCentroid,
+  polygonStripIntervals,
+  segmentEntersPolygonInterior,
 } from './geometry.js';
 import {
   CODE_SURFACE_POINTS,
@@ -145,8 +148,8 @@ export function buildSlicesNormalized(m, circle) {
     return invalid('I_TOO_SHALLOW', `Slip body is only ${thickness.toFixed(4)} m thick at its thickest point (min ${MIN_BODY_THICKNESS} m).`);
   }
 
-  // ---- 5. to 7. mandatory boundaries, equal slices, slice quantities (SPEC 5.2, 5.3, 5) ----
-  const { B, slices } = sliceBody(m, {
+  // ---- 5. to 7. mandatory boundaries, equal slices, I_THROUGH_STRUCTURE, slice quantities (SPEC 5, SPEC_ETAPPE5 4) ----
+  const body = sliceBody(m, {
     xIn: xStart,
     xOut: pOut.x,
     zAt: (x) => arcHeight(circle, x),
@@ -155,9 +158,13 @@ export function buildSlicesNormalized(m, circle) {
     // crossings of the lower arc with a line
     crossingsWith: (poly) => circlePolylineIntersections(circle, poly).filter((h) => h.z <= zc + X_TOL).map((h) => h.x),
   });
+  if (body.throughStructure !== undefined) {
+    return invalid('I_THROUGH_STRUCTURE', `Slip surface cuts through structure "${body.throughStructure}".`);
+  }
+  const { B, slices, weight } = body;
 
   // with a crack `entryUncut` is the entry of the circle on the ground (the crack base is `entry`); search A starts from it
-  return { valid: true, circle: { xc, zc, R }, entry, exit, B, zMin: zLowest, slices, ...(crack ? { crack, entryUncut: [pIn.x, pIn.z] } : {}) };
+  return { valid: true, circle: { xc, zc, R }, entry, exit, B, zMin: zLowest, weight, slices, ...(crack ? { crack, entryUncut: [pIn.x, pIn.z] } : {}) };
 }
 
 /**
@@ -235,8 +242,8 @@ export function buildSlicesPolylineNormalized(m, points) {
     return invalid('I_TOO_SHALLOW', `Slip body is only ${thickness.toFixed(4)} m thick at its thickest point (min ${MIN_BODY_THICKNESS} m).`);
   }
 
-  // ---- 5. to 7. every vertex of the polyline is a slice boundary too (SPEC_ETAPPE4 3.3) ----
-  const { B, slices } = sliceBody(m, {
+  // ---- 5. to 7. every vertex of the polyline is a slice boundary too (SPEC_ETAPPE4 3.3, SPEC_ETAPPE5 4) ----
+  const body = sliceBody(m, {
     xIn,
     xOut,
     zAt: (x) => polylineHeight(cut, x),
@@ -244,13 +251,17 @@ export function buildSlicesPolylineNormalized(m, points) {
     crossingsWith: (poly) => polylineCrossings(cut, poly, xIn, xOut),
     crack,
   });
+  if (body.throughStructure !== undefined) {
+    return invalid('I_THROUGH_STRUCTURE', `Slip surface cuts through structure "${body.throughStructure}".`);
+  }
+  const { B, slices, weight } = body;
 
   // moment point (SPEC_ETAPPE4 4.2): middle between entry and exit, highest ground point between them
   let zTop = Math.max(heightAt(ground, xIn, 'max'), heightAt(ground, xOut, 'max'));
   for (const p of ground) if (p[0] > xIn && p[0] < xOut) zTop = Math.max(zTop, p[1]);
   const pivot = [0.5 * (xIn + xOut), zTop];
 
-  return { valid: true, type: 'polyline', circle: null, points: cut, pivot, entry, exit, B, zMin: zLowest, slices, ...(crack ? { crack } : {}) };
+  return { valid: true, type: 'polyline', circle: null, points: cut, pivot, entry, exit, B, zMin: zLowest, weight, slices, ...(crack ? { crack } : {}) };
 }
 
 /**
@@ -283,6 +294,10 @@ function sliceBody(m, { xIn, xOut, zAt, innerXs, crossingsWith, crack = null }) 
     addInside(ld.x1);
     addInside(ld.x2);
   }
+  // SPEC_ETAPPE5 4.2: mandatory slice boundaries at all x of structure polygon vertices between entry and exit
+  for (const st of m.structures || []) {
+    for (const p of st.polygon) addInside(p[0]);
+  }
   const sections = uniqueSorted([xIn, ...mandatory, xOut], X_TOL);
 
   // ---- 6. split sections into equal slices (SPEC 5.3) ----
@@ -295,9 +310,36 @@ function sliceBody(m, { xIn, xOut, zAt, innerXs, crossingsWith, crack = null }) 
     for (let k = 1; k <= n; k++) bounds.push(k === n ? b : a + ((b - a) * k) / n);
   }
 
+  // ---- 6b. I_THROUGH_STRUCTURE (SPEC_ETAPPE5 4.3) ----
+  // Checked at the slice base chords and (if present) the tension crack segment, after SPEC 7.3 checks and before solvers.
+  if (Array.isArray(m.structures) && m.structures.length > 0) {
+    if (crack) {
+      const zTopCrack = heightAt(m.ground, crack.x, 'max');
+      const c0 = [crack.x, crack.z];
+      const c1 = [crack.x, zTopCrack];
+      for (const st of m.structures) {
+        if (segmentEntersPolygonInterior(c0, c1, st.polygon, STRUCTURE_TOUCH_TOL)) {
+          return { throughStructure: st.id };
+        }
+      }
+    }
+    for (let i = 0; i < bounds.length - 1; i++) {
+      const xL = bounds[i];
+      const xR = bounds[i + 1];
+      const p0 = [xL, zAt(xL)];
+      const p1 = [xR, zAt(xR)];
+      for (const st of m.structures) {
+        if (segmentEntersPolygonInterior(p0, p1, st.polygon, STRUCTURE_TOUCH_TOL)) {
+          return { throughStructure: st.id };
+        }
+      }
+    }
+  }
+
   // ---- 7. slice quantities (SPEC 5) ----
   const gammaW = typeof m.gammaW === 'number' ? m.gammaW : DEFAULT_GAMMA_W;
   const slices = [];
+  let weight = 0;
   for (let i = 0; i < bounds.length - 1; i++) {
     const xLeft = bounds[i];
     const xRight = bounds[i + 1];
@@ -309,7 +351,7 @@ function sliceBody(m, { xIn, xOut, zAt, innerXs, crossingsWith, crack = null }) 
     const alpha = Math.atan2(zL - zR, b);
     const l = b / Math.cos(alpha);
 
-    const { W, zG } = sliceWeight(m, tops, water, xLeft, xRight, zL, zR);
+    const { W, WB, zG } = sliceWeight(m, tops, water, xLeft, xRight, zL, zR);
 
     let Q = 0;
     for (const ld of m.loads || []) {
@@ -336,14 +378,15 @@ function sliceBody(m, { xIn, xOut, zAt, innerXs, crossingsWith, crack = null }) 
       u = water ? gammaW * Math.max(0, heightAt(water, xm) - zb) : 0;
     }
 
-    const slice = { xLeft, xRight, b, xm, zb, alpha, l, W, zG, Q, u, material: matId, c, phi };
+    const slice = { xLeft, xRight, b, xm, zb, alpha, l, W, WB, zG, Q, u, material: matId, c, phi };
     if (i === 0 && crack && crack.Pw > 0) {
       slice.Pw = crack.Pw; // horizontal water force of the crack on the first slice, acting at height zPw
       slice.zPw = crack.zPw;
     }
+    weight += W;
     slices.push(slice);
   }
-  return { B, slices };
+  return { B, slices, weight };
 }
 
 /**
@@ -411,24 +454,36 @@ export function maxBodyThickness(ground, circle, xa, xb) {
 }
 
 /**
- * Weight and centre-of-weight height of one slice, exact from the polygon
- * areas per layer and per water zone (no sub-strips).
+ * Weight, structure weight share WB, and centre-of-weight height of one slice,
+ * exact from the polygon areas per layer, water zone and structure (no sub-strips).
+ * Without structures, runs the exact pre-Etappe-5 path for bit-identical results (SPEC_ETAPPE5 7).
  */
 function sliceWeight(m, tops, water, xa, xb, zL, zR) {
+  const structures = Array.isArray(m.structures) && m.structures.length > 0 ? m.structures : null;
   const chordLin = (p, q) => [zL + ((zR - zL) * (p - xa)) / (xb - xa), zL + ((zR - zL) * (q - xa)) / (xb - xa)];
   const polys = water ? [...tops, water] : tops;
 
-  // stage 1: break at all polyline vertices inside the slice
+  // stage 1: break at all polyline vertices (and structure vertices) inside the slice
   const xs1 = [xa, xb];
   for (const poly of polys) for (const p of poly) if (p[0] > xa && p[0] < xb) xs1.push(p[0]);
+  if (structures) {
+    for (const st of structures) for (const p of st.polygon) if (p[0] > xa && p[0] < xb) xs1.push(p[0]);
+  }
   const stage1 = uniqueSorted(xs1, 1e-12);
 
-  // stage 2: add crossings between any two of chord / ground / layer tops / water
+  // stage 2: add crossings between any two of chord / ground / layer tops / water (/ structure edges)
   const xs2 = [...stage1];
   for (let i = 0; i < stage1.length - 1; i++) {
     const p = stage1[i];
     const q = stage1[i + 1];
     const f = [chordLin(p, q), ...polys.map((poly) => linearOn(poly, p, q))];
+    if (structures) {
+      for (const st of structures) {
+        for (const iv of polygonStripIntervals(st.polygon, p, q)) {
+          f.push(iv.lo, iv.hi);
+        }
+      }
+    }
     for (let a = 0; a < f.length; a++) {
       for (let b = a + 1; b < f.length; b++) {
         const d0 = f[a][0] - f[b][0];
@@ -440,14 +495,43 @@ function sliceWeight(m, tops, water, xa, xb, zL, zR) {
   const xs = uniqueSorted(xs2, 1e-12);
 
   let W = 0;
+  let WB = 0;
   let M = 0; // sum of weight * z of centroid
+  const mid = (pair) => 0.5 * (pair[0] + pair[1]);
+  const addTrap = (p, q, lo, hi, gamma, isStructure) => {
+    const poly = [
+      [p, lo[0]],
+      [q, lo[1]],
+      [q, hi[1]],
+      [p, hi[0]],
+    ];
+    const { area, cz } = polygonAreaCentroid(poly);
+    const w = gamma * area;
+    W += w;
+    if (isStructure) WB += w;
+    M += w * cz;
+  };
+
   for (let i = 0; i < xs.length - 1; i++) {
     const p = xs[i];
     const q = xs[i + 1];
     const chord = chordLin(p, q);
     const topLin = tops.map((poly) => linearOn(poly, p, q));
     const wLin = water ? linearOn(water, p, q) : null;
-    const mid = (pair) => 0.5 * (pair[0] + pair[1]);
+
+    let stIntervals = null;
+    if (structures) {
+      const ivs = [];
+      for (const st of structures) {
+        for (const iv of polygonStripIntervals(st.polygon, p, q)) {
+          ivs.push({ lo: iv.lo, hi: iv.hi, gamma: st.gamma, zm: 0.5 * (mid(iv.lo) + mid(iv.hi)) });
+        }
+      }
+      if (ivs.length > 0) {
+        ivs.sort((a, b) => a.zm - b.zm);
+        stIntervals = ivs;
+      }
+    }
 
     for (let k = 0; k < tops.length; k++) {
       const mat = m.materials[m.layers[k].material];
@@ -467,18 +551,29 @@ function sliceWeight(m, tops, water, xa, xb, zL, zR) {
         pieces.push({ lo: wLin, hi: hiC, gamma: mat.gamma });
       }
       for (const pc of pieces) {
-        const poly = [
-          [p, pc.lo[0]],
-          [q, pc.lo[1]],
-          [q, pc.hi[1]],
-          [p, pc.hi[0]],
-        ];
-        const { area, cz } = polygonAreaCentroid(poly);
-        W += pc.gamma * area;
-        M += pc.gamma * area * cz;
+        if (!stIntervals) {
+          addTrap(p, q, pc.lo, pc.hi, pc.gamma, false);
+          continue;
+        }
+        // subtract structure intervals from soil piece; structure uses gamma_B independent of water (SPEC_ETAPPE5 4.1)
+        let cur = pc.lo;
+        for (const iv of stIntervals) {
+          const sLo = [Math.max(cur[0], iv.lo[0]), Math.max(cur[1], iv.lo[1])];
+          const sHi = [Math.min(pc.hi[0], iv.hi[0]), Math.min(pc.hi[1], iv.hi[1])];
+          if (mid(sHi) - mid(sLo) <= 1e-14) continue;
+          const sHiC = [Math.max(sLo[0], sHi[0]), Math.max(sLo[1], sHi[1])];
+          if (mid(sLo) - mid(cur) > 1e-14) {
+            addTrap(p, q, cur, sLo, pc.gamma, false);
+          }
+          addTrap(p, q, sLo, sHiC, iv.gamma, true);
+          cur = sHiC;
+        }
+        if (mid(pc.hi) - mid(cur) > 1e-14) {
+          addTrap(p, q, cur, pc.hi, pc.gamma, false);
+        }
       }
     }
   }
   const zG = W > 0 ? M / W : 0.5 * (zL + zR);
-  return { W, zG };
+  return { W, WB, zG };
 }

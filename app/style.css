@@ -49,6 +49,26 @@
   /* supports (SPEC_ETAPPE3 9): nails, anchors, piles and the point where a support cuts the circle; shotcrete band */
   --sketch-support: light-dark(#6d3fc0, #b9a0ff);
   --sketch-shotcrete: light-dark(#7a6a52, #c8b99c);
+  /* structures and search ranges (SPEC_ETAPPE5 12): concrete hatch fill, outline and entry/exit brackets */
+  --sketch-structure-fill: light-dark(#cfd5df, #4a5260);
+  --sketch-structure-hatch: light-dark(#7d8797, #9aa4b4);
+  --sketch-structure-stroke: light-dark(#3b4352, #cfd6e2);
+  --sketch-range-entry: light-dark(#0f766e, #4fd1c5);
+  --sketch-range-exit: light-dark(#b45309, #f6ad55);
+  /* wall sliding (SPEC_ETAPPE5 26): base joint, substitute wall, earth pressure diagram and force arrows */
+  --sketch-wall-base: light-dark(#b45309, #f6ad55);
+  --sketch-wall-sub: light-dark(#4d5767, #a7b0be);
+  --sketch-wall-ep-fill: light-dark(rgb(180 83 9 / 0.2), rgb(246 173 85 / 0.22));
+  --sketch-wall-ep-stroke: light-dark(#b45309, #f6ad55);
+  --sketch-wall-ep-surcharge-fill: light-dark(rgb(194 65 12 / 0.26), rgb(251 146 60 / 0.28));
+  --sketch-wall-ep-surcharge-stroke: light-dark(#c2410c, #fb923c);
+  --sketch-wall-ep-water-fill: light-dark(rgb(31 120 200 / 0.22), rgb(98 176 245 / 0.26));
+  --sketch-wall-ep-water-stroke: var(--sketch-water);
+  --sketch-wall-ep-extra-fill: light-dark(rgb(109 63 192 / 0.14), rgb(185 160 255 / 0.18));
+  --sketch-wall-ep-extra-hatch: light-dark(#6d3fc0, #b9a0ff);
+  --sketch-wall-ep-extra-stroke: light-dark(#6d3fc0, #b9a0ff);
+  --sketch-wall-force: light-dark(#9a3412, #fb923c);
+  --sketch-wall-resistance: light-dark(#17692f, #6fd69a);
   --mat-1: light-dark(#e6d7a3, #6e6131);
   --mat-2: light-dark(#b9d5ea, #36596f);
   --mat-3: light-dark(#bfe0c1, #3a6340);
@@ -80,6 +100,7 @@
 
   /* --- shadows --- */
   --shadow-color: light-dark(rgb(20 30 50 / 0.14), rgb(0 0 0 / 0.5));
+  --color-backdrop: light-dark(rgb(15 20 30 / 0.45), rgb(0 0 0 / 0.65));
   --shadow-1: 0 1px 2px var(--shadow-color);
   --shadow-2: 0 4px 14px var(--shadow-color);
 
@@ -462,6 +483,7 @@ details.panel > summary .summary-title { flex: 1; min-width: 0; }
 fieldset { margin: 0; padding: var(--space-2) var(--space-3) var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius-m); min-width: 0; }
 fieldset legend { padding: 0 var(--space-1); color: var(--color-text-muted); font-size: var(--font-size-s); }
 .grid-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2) var(--space-3); }
+.grid-fields > .hint,
 .grid-fields > .field-error { grid-column: 1 / -1; }
 .check-group { display: grid; gap: 0; }
 fieldset.is-invalid { border-color: var(--color-error); }
@@ -516,6 +538,9 @@ table.compact td.col-choice select { min-width: 11ch; }
 .layer-head .layer-material { flex: 1; min-width: 0; border: 1px solid var(--color-border-strong); border-radius: var(--radius-m); background: var(--color-surface); }
 .layer-head .layer-material select { flex: 1; min-height: 28px; padding: 0 var(--space-2); border: 0; background: transparent; color: var(--color-text); font: inherit; }
 .layer-head select[aria-invalid="true"] { color: var(--color-error); }
+.structure-head-spacer { flex: 1; }
+.structure-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2) var(--space-3); }
+.structure-fields > :last-child { grid-column: 1 / -1; }
 
 /* ---------- message rows that jump to a field ---------- */
 
@@ -653,6 +678,16 @@ table.compact td.col-choice select { min-width: 11ch; }
 .sk-support-shell { stroke: var(--sketch-shotcrete); stroke-width: 6; stroke-opacity: 0.85; stroke-linecap: butt; }
 .sk-support-hit { fill: var(--sketch-support); stroke: var(--sketch-bg); stroke-width: 1.5; }
 .sk-support-label { font-variant-numeric: tabular-nums; font-weight: 600; }
+
+/* structures (SPEC_ETAPPE5 12): hatched polygon (hatch pattern fill set in SVG) and search range brackets */
+.sk-structure-bg { fill: var(--sketch-structure-fill); stroke: none; }
+.sk-structure-line { fill: none; stroke: var(--sketch-structure-hatch); stroke-width: 1; }
+.sk-structure { stroke: var(--sketch-structure-stroke); stroke-width: 1.75; stroke-linejoin: round; }
+.sk-structure-label { font-weight: 600; }
+.sk-range-entry path { fill: none; stroke: var(--sketch-range-entry); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.sk-range-entry text { fill: var(--sketch-range-entry); font-weight: 600; }
+.sk-range-exit path { fill: none; stroke: var(--sketch-range-exit); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.sk-range-exit text { fill: var(--sketch-range-exit); font-weight: 600; }
 
 /* ---------- page layout ---------- */
 
@@ -799,6 +834,7 @@ table.compact td.col-choice select { min-width: 11ch; }
 .result-head .tabs { border-bottom: 0; }
 .result-head .tab { margin-bottom: -1px; }
 .tab { display: inline-flex; align-items: center; gap: var(--space-2); }
+.tab[hidden] { display: none; }
 .tab-badge {
   min-width: 1.5em;
   padding: 0 var(--space-1);
@@ -1008,6 +1044,9 @@ table.compact td .method-choice input { width: 16px; min-width: 0; height: 16px;
   .pd-table tr { break-inside: avoid; }
   .pd-table th,
   .pd-table td { padding: 0.6mm 1.5mm; border-bottom: 0.2mm solid var(--color-border-strong); }
+  /* slice table with the column W_B (SPEC_ETAPPE5 13): with the stresses it is 16 columns and needs the narrower padding to fit 180 mm */
+  .pd-table.pd-narrow th,
+  .pd-table.pd-narrow td { padding-left: 1.2mm; padding-right: 1.2mm; }
   .pd-table th { border-bottom-width: 0.4mm; text-align: right; font-weight: 600; }
   .pd-table th.idx,
   .pd-table td.idx { text-align: left; width: 1%; }
@@ -1024,6 +1063,12 @@ table.compact td .method-choice input { width: 16px; min-width: 0; height: 16px;
   .pd-verdict { font-weight: 600; }
   .pd-source { margin: 1mm 0; color: var(--color-text-muted); font-size: 8pt; }
   .pd-factors, .pd-methods { margin: 1mm 0 2mm; }
+  .pd-walls h3 { margin: 3mm 0 1mm; font-size: 10.5pt; break-after: avoid; }
+  .pd-walls h4 { margin: 2.5mm 0 1mm; font-size: 9pt; color: var(--color-text-muted); break-after: avoid; }
+  .pd-wall-item { margin-bottom: 4mm; }
+  .pd-warnings { margin: 1mm 0; padding-left: 4mm; list-style: disc; font-size: 8.5pt; }
+  .pd-warnings li { margin: 0.5mm 0; }
+  .pd-warnings .code { font-family: var(--font-mono); font-weight: 600; }
   .pd-foot { display: flex; justify-content: space-between; gap: 6mm; margin: 4mm 0 0; padding-top: 1.5mm; border-top: 0.2mm solid var(--color-border-strong); color: var(--color-text-muted); font-size: 8pt; }
 }
 
@@ -1072,3 +1117,69 @@ table.compact td .method-choice input { width: 16px; min-width: 0; height: 16px;
   color: var(--color-text);
   font: inherit;
 }
+
+/* ---------- DXF import dialog (SPEC_ETAPPE5 11.3) ---------- */
+
+dialog.dxf-dialog {
+  max-width: min(42rem, calc(100vw - 2 * var(--space-4)));
+  width: 100%;
+  padding: var(--space-4);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-l);
+  background: var(--color-surface);
+  color: var(--color-text);
+  box-shadow: var(--shadow-2);
+}
+dialog.dxf-dialog::backdrop { background: var(--color-backdrop); }
+.dxf-form { display: grid; gap: var(--space-3); }
+.dxf-group { display: flex; flex-wrap: wrap; gap: var(--space-3); }
+.dxf-choice { display: inline-flex; align-items: center; gap: var(--space-2); cursor: pointer; }
+.dxf-choice input { accent-color: var(--color-accent); margin: 0; }
+.dxf-table tr.is-selected { background: var(--color-accent-soft); }
+.dxf-table td input[type="checkbox"] { accent-color: var(--color-accent); width: 16px; height: 16px; min-width: 16px; margin: 0; cursor: pointer; }
+.dxf-preview { display: block; }
+.dxf-preview path { fill: var(--sketch-structure-fill); stroke: var(--sketch-structure-stroke); stroke-width: 1.5; stroke-linejoin: round; }
+.dialog-actions { display: flex; justify-content: flex-end; gap: var(--space-2); }
+
+/* ---------- wall sliding check (SPEC_ETAPPE5 Teil C, order 36) ---------- */
+
+.wall-section { display: grid; gap: var(--space-2); padding-top: var(--space-2); border-top: 1px solid var(--color-border); }
+.wall-block { display: grid; gap: var(--space-2); padding: var(--space-2); border: 1px solid var(--color-border); border-radius: var(--radius-m); background: var(--color-surface); }
+.wall-block.is-invalid { border-color: var(--color-error); }
+.wall-group { display: grid; gap: var(--space-1); }
+.wall-group.is-invalid { border-left: 3px solid var(--color-error); padding-left: var(--space-2); }
+.wall-group-title { font-weight: 600; color: var(--color-text); }
+.wall-factors { border: 1px solid var(--color-border); border-radius: var(--radius-m); padding: var(--space-1) var(--space-2); background: var(--color-bg); }
+.wall-factors.is-invalid { border-color: var(--color-error); }
+.wall-factors > summary { cursor: pointer; font-weight: 600; font-size: var(--font-size-s); padding: var(--space-1) 0; }
+.wall-factors > .grid-fields { padding: var(--space-2) 0 var(--space-1); }
+
+/* sketch elements for wall sliding */
+.sk-wall-base { fill: none; stroke: var(--sketch-wall-base); stroke-width: 3.5; stroke-linecap: round; }
+.sk-wall-sub { fill: none; stroke: var(--sketch-wall-sub); stroke-width: 1.75; stroke-dasharray: 6 4; }
+.sk-wall-ep { fill: var(--sketch-wall-ep-fill); stroke: var(--sketch-wall-ep-stroke); stroke-width: 1.5; stroke-linejoin: round; }
+.sk-wall-ep-soil { fill: var(--sketch-wall-ep-fill); stroke: var(--sketch-wall-ep-stroke); }
+.sk-wall-ep-surcharge { fill: var(--sketch-wall-ep-surcharge-fill); stroke: var(--sketch-wall-ep-surcharge-stroke); }
+.sk-wall-ep-water { fill: var(--sketch-wall-ep-water-fill); stroke: var(--sketch-wall-ep-water-stroke); }
+.sk-wall-ep-extra { stroke: var(--sketch-wall-ep-extra-stroke); }
+.sk-wall-ep-extra-bg { fill: var(--sketch-wall-ep-extra-fill); stroke: none; }
+.sk-wall-ep-extra-line { fill: none; stroke: var(--sketch-wall-ep-extra-hatch); stroke-width: 1.25; }
+.sk-wall-ep-label { font-size: 11px; font-variant-numeric: tabular-nums; }
+.sk-wall-ep-title { font-size: 11px; font-weight: 600; }
+.sk-wall-force line { stroke: var(--sketch-wall-force); stroke-width: 2; stroke-linecap: round; }
+.sk-wall-force polygon { fill: var(--sketch-wall-force); stroke: none; }
+.sk-wall-force-water line { stroke: var(--sketch-water); }
+.sk-wall-force-water polygon { fill: var(--sketch-water); }
+.sk-wall-force-resistance line { stroke: var(--sketch-wall-resistance); }
+.sk-wall-force-resistance polygon { fill: var(--sketch-wall-resistance); }
+.sk-wall-force-label { font-weight: 600; font-variant-numeric: tabular-nums; }
+
+/* result tab "Wall" */
+.wall-result-card { display: grid; gap: var(--space-3); padding: var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius-m); background: var(--color-bg); }
+.wall-res-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
+.wall-res-head h3 { font-size: var(--font-size-l); }
+.wall-result-card h4 { margin: 0; font-size: var(--font-size-m); font-weight: 600; }
+.wall-summary { display: grid; grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr)); gap: var(--space-1) var(--space-4); margin: 0; padding: var(--space-2) var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius-m); background: var(--color-surface); }
+.wall-summary dt { color: var(--color-text-muted); font-size: var(--font-size-s); }
+.wall-summary dd { margin: 0 0 var(--space-1); font-weight: 600; }
+.wall-kh-details > summary { cursor: pointer; color: var(--color-text-muted); font-size: var(--font-size-s); font-weight: 600; padding: var(--space-1) 0; }

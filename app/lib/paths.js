@@ -1,8 +1,8 @@
 // Mapping of error paths to the input areas of SPEC_ETAPPE2 5.1. No DOM access.
 
-/** Input areas in the order of the page: SPEC_ETAPPE2 5.1, the supports (SPEC_ETAPPE3 8) and the tension crack (SPEC_ETAPPE4 11). */
+/** Input areas in the order of the page: SPEC_ETAPPE2 5.1, supports (SPEC_ETAPPE3 8), tension crack (SPEC_ETAPPE4 11), structures (SPEC_ETAPPE5 11.1). */
 export const SECTIONS = [
-  'project', 'ground', 'bottom', 'materials', 'layers', 'water',
+  'project', 'ground', 'bottom', 'materials', 'layers', 'structures', 'water',
   'loads', 'supports', 'tensionCrack', 'seismic', 'analysis', 'partialFactors', 'search', 'surfaces',
 ];
 
@@ -13,6 +13,7 @@ const FIRST_PART = {
   bottom: 'bottom',
   materials: 'materials',
   layers: 'layers',
+  structures: 'structures',
   water: 'water',
   gammaW: 'water',
   loads: 'loads',

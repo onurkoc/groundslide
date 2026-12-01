@@ -7,6 +7,7 @@ import { heightAt } from './sketch-model.js';
 import { worldToScreen } from './view.js';
 import { contourBands } from './contour.js';
 import { formatFactor, formatForce } from './numbers.js';
+import { buildWallOverlays } from './wall-sketch.js';
 
 /** Label of a circle centre: "F = 1.139" (3 decimals, SPEC_ETAPPE2 5.3). */
 export const factorLabel = (F) => `F = ${formatFactor(F)}`;
@@ -74,7 +75,7 @@ export function supportPoints(result) {
  *   contourAvailable  the result has a grid for the chosen method (the switch in the bar is shown)
  * Without result (null): null.
  */
-export function buildResultOverlay(result, { method, contour, grid, tensionCrack = null }) {
+export function buildResultOverlay(result, { method, contour, grid, tensionCrack = null, model = null }) {
   if (!result) return null;
   const methods = calculatedMethods(result);
   const circles = [];
@@ -101,6 +102,7 @@ export function buildResultOverlay(result, { method, contour, grid, tensionCrack
     singles,
     singleArcs: singleArcs(result),
     supportPoints: supportPoints(result),
+    walls: buildWallOverlays(result),
     contour: contour && methods.includes(method) ? contourBands(result, method, grid) : null,
     methods: METHODS.filter((m) => methods.includes(m)),
     contourAvailable: methods.includes(method) && Array.isArray(result.grid),

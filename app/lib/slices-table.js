@@ -2,7 +2,7 @@
 // No DOM access. The core delivers angles in radians (SPEC 8: slices of analyzeSurface); the
 // table shows alpha and phi in degrees. Copying: tab-separated, values unrounded with a point.
 
-import { criticalSurface, surfacesTable } from './result-view.js';
+import { criticalSurface, surfacesTable, hasStructures } from './result-view.js';
 import { formatCoordinate } from './numbers.js';
 
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -46,8 +46,23 @@ export const SUPPORT_SLICE_COLUMNS = [
   { key: 'sumPn', symbol: 'ΣP_n', unit: 'kN/m' },
 ];
 
+/** Share of the structures in W (SPEC_ETAPPE5 6, 13): right after W, only for a model with structures. */
+export const STRUCTURE_COLUMN = { key: 'WB', symbol: 'W_B', unit: 'kN/m' };
+
 /**
- * The columns of the table for these slices: SLICE_COLUMNS, plus ΣP_t and ΣP_n when a slice carries them. With
+ * The core gives `WB` on every slice, 0 without structures (SPEC_ETAPPE5 6), so the field alone does not say whether the model has
+ * structures. This marks the slices of a calculated surface of a model with structures (`showWB`); sliceColumnsFor() then shows the
+ * column in the page, the copy and the result document. Without structures, or without slices: the very same object.
+ * `model` = the model the surface was calculated with.
+ */
+export function markStructureWeight(surfaceResult, model) {
+  if (!hasStructures(model) || !isObject(surfaceResult) || !Array.isArray(surfaceResult.slices)) return surfaceResult;
+  return { ...surfaceResult, slices: surfaceResult.slices.map((s) => ({ ...s, showWB: true })) };
+}
+
+/**
+ * The columns of the table for these slices: SLICE_COLUMNS, with W_B after W for marked slices (markStructureWeight), plus ΣP_t and
+ * ΣP_n when a slice carries them. With
  * `{ stresses: true }` (the tables of the page and of the document, SPEC_ETAPPE4 13) the four stress columns follow at the end when
  * Spencer gave stresses for some slice (a single cell without a value is shown as "–").
  */
@@ -55,7 +70,9 @@ export function sliceColumnsFor(slices, { stresses = false } = {}) {
   // the fields are there with supports, also as null (Spencer gives no F for the circle): the cells are empty then (SPEC_ETAPPE2 8.3)
   const given = (v) => v === null || typeof v === 'number';
   const carries = Array.isArray(slices) && slices.some((s) => isObject(s) && (given(s.sumPt) || given(s.sumPn)));
-  const base = carries ? [...SLICE_COLUMNS, ...SUPPORT_SLICE_COLUMNS] : SLICE_COLUMNS;
+  const structures = Array.isArray(slices) && slices.some((s) => isObject(s) && s.showWB === true);
+  const own = structures ? SLICE_COLUMNS.flatMap((col) => (col.key === 'W' ? [col, STRUCTURE_COLUMN] : [col])) : SLICE_COLUMNS;
+  const base = carries ? [...own, ...SUPPORT_SLICE_COLUMNS] : own;
   // only when Spencer gave stresses for some slice: without Spencer every value is null and there is nothing to show
   const withStresses = stresses && Array.isArray(slices) && slices.some((s) => isObject(s) && STRESS_COLUMNS.some((col) => typeof s[col.key] === 'number'));
   return withStresses ? [...base, ...STRESS_COLUMNS] : base;

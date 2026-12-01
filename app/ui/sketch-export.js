@@ -88,7 +88,9 @@ function inlineStyles(root) {
     const cs = getComputedStyle(el);
     if (cs.opacity !== '1') el.setAttribute('opacity', String(Number(Number(cs.opacity).toFixed(4))));
     if (SHAPES.has(tag)) {
-      const fillOk = tag === 'line' || setPaint(el, 'fill', cs.fill, Number(cs.fillOpacity)); // a line has no inside
+      const rawFill = el.getAttribute('fill');
+      const isInternalFill = rawFill !== null && /^url\(#[^)]+\)$/.test(rawFill);
+      const fillOk = tag === 'line' || isInternalFill || setPaint(el, 'fill', cs.fill, Number(cs.fillOpacity)); // a line has no inside; internal pattern fill stays url(#...)
       const strokeOk = setPaint(el, 'stroke', cs.stroke, Number(cs.strokeOpacity));
       if (!fillOk || !strokeOk) throw new Error(`export: colour not understood (${cs.fill} / ${cs.stroke})`);
       if (el.getAttribute('stroke') !== 'none') {

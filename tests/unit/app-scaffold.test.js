@@ -125,9 +125,9 @@ test('style.css: selected accent text on accent-soft also reaches 4.5:1 (mixed c
 
 // --- page ---
 
-test('index.html: all input areas of SPEC_ETAPPE2 5.1 as <details>', () => {
+test('index.html: all input areas of SPEC_ETAPPE2 5.1 to SPEC_ETAPPE5 11.1 as <details>', () => {
   const sections = [...html.matchAll(/<details class="panel" data-section="(\w+)"/g)].map((m) => m[1]);
-  assert.deepEqual(sections, ['project', 'ground', 'bottom', 'materials', 'layers', 'water', 'loads', 'supports', 'tensionCrack', 'seismic', 'analysis', 'partialFactors', 'search', 'surfaces']);
+  assert.deepEqual(sections, ['project', 'ground', 'bottom', 'materials', 'layers', 'structures', 'water', 'loads', 'supports', 'tensionCrack', 'seismic', 'analysis', 'partialFactors', 'search', 'surfaces']);
 });
 
 test('index.html: early theme script uses the same storage key as theme.js; Run is disabled', () => {
@@ -169,21 +169,22 @@ test('app/lib/: no DOM access (testable with node); core/ only through core/inde
 });
 
 test('index.html: every input area has a summary with info and error count; sketch container', () => {
-  // 14 areas: the 12 of SPEC_ETAPPE2 5.1, Supports (SPEC_ETAPPE3 8) and the tension crack (SPEC_ETAPPE4 11)
-  assert.equal([...html.matchAll(/class="summary-info"/g)].length, 14);
-  assert.equal([...html.matchAll(/class="summary-errors" hidden/g)].length, 14);
-  assert.equal([...html.matchAll(/<div class="panel-body"><\/div>/g)].length, 14);
+  // 15 areas: the 12 of SPEC_ETAPPE2 5.1, Supports (SPEC_ETAPPE3 8), Tension crack (SPEC_ETAPPE4 11) and Structures (SPEC_ETAPPE5 11.1)
+  assert.equal([...html.matchAll(/class="summary-info"/g)].length, 15);
+  assert.equal([...html.matchAll(/class="summary-errors" hidden/g)].length, 15);
+  assert.equal([...html.matchAll(/<div class="panel-body"><\/div>/g)].length, 15);
   assert.match(html, /id="sketch"/);
 });
 
-test('index.html: two tabs on the right (Sketch, Result), four inside Result (Supports hidden at the start), no fold button (SPEC_ETAPPE2 1.3, version 1.8)', () => {
+test('index.html: two tabs on the right (Sketch, Result), five inside Result (Supports and Wall hidden at the start), no fold button (SPEC_ETAPPE2 1.3, version 1.8)', () => {
   const tabsOf = (part) => [...part.matchAll(/<button[^>]*role="tab"[^>]*data-tab="(\w+)"[^>]*aria-controls="([\w-]+)"[^>]*aria-selected="(true|false)"/g)].map((m) => [m[1], m[2], m[3]]);
   const at = (needle) => html.indexOf(needle);
   const main = html.slice(at('id="main-tabs"'), at('id="main-panels"'));
   const inner = html.slice(at('id="result-tabs"'), at('id="result-panels"'));
   assert.deepEqual(tabsOf(main), [['sketch', 'panel-sketch', 'true'], ['result', 'panel-result', 'false']]);
-  assert.deepEqual(tabsOf(inner), [['overview', 'panel-overview', 'true'], ['slices', 'panel-slices', 'false'], ['supports', 'panel-supports', 'false'], ['messages', 'panel-messages', 'false']]); // Supports (SPEC_ETAPPE3 10) is hidden until the result holds supports
+  assert.deepEqual(tabsOf(inner), [['overview', 'panel-overview', 'true'], ['slices', 'panel-slices', 'false'], ['supports', 'panel-supports', 'false'], ['wall', 'panel-wall', 'false'], ['messages', 'panel-messages', 'false']]); // Supports (SPEC_ETAPPE3 10) and Wall (SPEC_ETAPPE5 26) are hidden until present in the result
   assert.match(html, /id="tab-supports"[^>]*\bhidden\b/);
+  assert.match(html, /id="tab-wall"[^>]*\bhidden\b/);
   // the two levels have their own names for the eye and for screen readers
   assert.match(html, /id="main-tabs" data-i18n-aria-label="ui\.main\.tabs"/);
   assert.match(html, /id="result-tabs" data-i18n-aria-label="ui\.tabs\.label"/);

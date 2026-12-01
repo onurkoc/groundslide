@@ -58,6 +58,27 @@ export function overviewTable(result) {
   };
 }
 
+/** The model has at least one structure (SPEC_ETAPPE5 3: missing, null or [] = none). */
+export const hasStructures = (model) => isObject(model) && Array.isArray(model.structures) && model.structures.length > 0;
+
+/** Condition for showing slip body weight in the overview and single-surface table (SPEC_ETAPPE5 1.3, 13). */
+export const hasWeightColumn = (model) => hasStructures(model) || (isObject(model) && isObject(model.search) && Number.isFinite(model.search.minWeight));
+
+/**
+ * Row "weight of the slip body" of the overview (SPEC_ETAPPE5 13): one cell { method, weight } per row of the table of governing
+ * surfaces, weight = critical.<method>.weight in kN/m (unrounded), null without a valid surface. null (no row) when the model has
+ * neither structures nor search.minWeight, or without a search.
+ * `model` = the model of the result (every change of the model discards the result, lib/result-state.js).
+ */
+export function weightRow(result, model) {
+  if (!hasWeightColumn(model)) return null;
+  const cells = overviewTable(result).rows.map(({ method }) => {
+    const weight = isObject(result.critical[method]) ? result.critical[method].weight : null;
+    return { method, weight: Number.isFinite(weight) ? weight : null };
+  });
+  return cells.length ? cells : null;
+}
+
 /**
  * Methods offered for the choice of the governing method: the rows of the overview table, same methods and order
  * (SPEC_ETAPPE2 8.1). The choice in the tool bar of the sketch (version 1.8) uses this list too. [] without result or
@@ -107,29 +128,33 @@ export function countsView(result) {
 }
 
 /**
- * Single circles (result.surfaces): per circle the id and either `valid: false` with code and message of
+ * Single circles / polylines (result.surfaces): per surface the id and either `valid: false` with code and message of
  * the core, or `valid: true` with one entry per method { F } or { code, message } (a method can be invalid
- * for a valid circle). `methods` = columns: the methods that occur in the circles, in display order.
+ * for a valid surface). `methods` = columns: the methods that occur in the surfaces, in display order.
+ * When `model` has structures or search.minWeight (SPEC_ETAPPE5 1.3, 13), `hasWeight: true` and each row gets `weight`
+ * (kN/m, unrounded, or null); without that condition the output is completely unchanged.
  */
-export function surfacesTable(result) {
+export function surfacesTable(result, model = null) {
+  const showWeight = hasWeightColumn(model);
   const list = isObject(result) && Array.isArray(result.surfaces) ? result.surfaces : [];
   const rows = list.map((s) => {
-    if (!isObject(s)) return { id: '', valid: false, code: undefined, message: undefined, methods: {}, circle: null };
+    if (!isObject(s)) return { id: '', valid: false, code: undefined, message: undefined, methods: {}, circle: null, ...(showWeight ? { weight: null } : {}) };
     const circle = isObject(s.circle) ? { xc: s.circle.xc, zc: s.circle.zc, R: s.circle.R } : null;
     // a polyline (SPEC_ETAPPE4 9): no circle, `polyline` holds its points (as given, in the input frame); circles have no such key
     // belowGround (SPEC_ETAPPE4 13c): set by markBelowGround (draw-snap.js); chooses the text of I_OUT_OF_MODEL
     const extra = s.type === 'polyline' ? { polyline: { points: Array.isArray(s.points) ? s.points : [] }, ...(s.belowGround === true ? { belowGround: true } : {}) } : {};
-    if (s.valid !== true) return { id: s.id, valid: false, code: s.code, message: s.message, methods: {}, circle, ...extra };
+    if (s.valid !== true) return { id: s.id, valid: false, code: s.code, message: s.message, methods: {}, circle, ...extra, ...(showWeight ? { weight: null } : {}) };
     const methods = {};
     for (const m of METHODS) {
       const r = isObject(s.results) ? s.results[m] : undefined;
       if (!isObject(r)) continue;
       methods[m] = r.valid === true ? { F: r.F } : { code: r.code, message: r.message };
     }
-    return { id: s.id, valid: true, methods, circle, ...extra };
+    const weightField = showWeight ? { weight: Number.isFinite(s.weight) ? s.weight : null } : {};
+    return { id: s.id, valid: true, methods, circle, ...extra, ...weightField };
   });
   const present = METHODS.filter((m) => rows.some((r) => Object.hasOwn(r.methods, m)));
-  return { rows, methods: present };
+  return showWeight ? { rows, methods: present, hasWeight: true } : { rows, methods: present };
 }
 
 /**

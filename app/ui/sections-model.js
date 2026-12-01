@@ -9,6 +9,7 @@ import {
   insertLayerAfter, deleteLayer, setLayerMaterial, layerBoundary, setWaterEnabled, insertLoadAfter, materialIds,
   setOptionalNumber, setCrackEnabled, setCrackWaterPercent, fillToPercent,
 } from '../lib/edit.js';
+import { parsePointPaste } from '../lib/structures-edit.js';
 
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const listOf = (value) => (Array.isArray(value) ? value : []);
@@ -19,7 +20,7 @@ export function pointTable(ctx, { path, section, ariaLabel, read, list, focusPre
   const clear = [`${path}[`];
   const scope = [section];
   const edit = (mutate, focus) => ctx.edit(mutate, { structural: true, scope, clearInvalid: clear, focus });
-  return editableTable(ctx, {
+  const block = editableTable(ctx, {
     path,
     ariaLabel,
     columns: [{ label: 'x (m)', num: true }, { label: 'z (m)', num: true }],
@@ -34,6 +35,22 @@ export function pointTable(ctx, { path, section, ariaLabel, read, list, focusPre
     onInsert: (i) => edit((m) => insertPointAfter(list(m), i), [`${path}[${i + 1}][0]`]),
     onDelete: (i) => edit((m) => deleteAt(list(m), i), [`${path}[${Math.min(i, points.length - 2)}][0]`, `${path}:add`]),
   });
+  // Multi-row / two-column clipboard paste (SPEC_ETAPPE5 11.1): replaces from active row or appends when empty
+  block.addEventListener('paste', (e) => {
+    const text = e.clipboardData ? e.clipboardData.getData('text') : '';
+    const pasted = parsePointPaste(text);
+    if (!pasted) return;
+    e.preventDefault();
+    const row = e.target && e.target.closest ? e.target.closest('tr[data-path]') : null;
+    const match = row && row.dataset.path ? /\[(\d+)\]$/.exec(row.dataset.path) : null;
+    const startIndex = match ? Number(match[1]) : points.length;
+    edit((m) => {
+      const target = list(m);
+      const replaceCurrent = match && Array.isArray(target[startIndex]) && target[startIndex][0] === null && target[startIndex][1] === null ? 1 : 0;
+      target.splice(startIndex, replaceCurrent, ...pasted);
+    }, [`${path}[${startIndex + pasted.length - 1}][0]`]);
+  });
+  return block;
 }
 
 export function buildProject(ctx) {

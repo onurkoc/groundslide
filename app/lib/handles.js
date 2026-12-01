@@ -8,6 +8,7 @@
 import { heightAt, validPoints, isDrawablePolyline } from './sketch-model.js';
 import { snapValue } from './grid-step.js';
 import { supportShapes } from './supports-sketch.js';
+import { drawableStructures } from './structures-sketch.js';
 
 /** Radius of the area in which a handle is caught, in pixels ("about 8 px"). */
 export const CATCH_PX = 8;
@@ -75,6 +76,13 @@ export function buildHandles(model, { clip = null, radiusAngles = {} } = {}) {
     });
   }
 
+  // structures (SPEC_ETAPPE5 12): corner handles of every drawable structure; win ties against ground/layer handles
+  for (const st of drawableStructures(m)) {
+    st.points.forEach((p, index) => {
+      out.push({ id: `structure:${st.index}:${index}`, type: 'structure', structure: st.index, index, x: p[0], z: p[1] });
+    });
+  }
+
   if (Array.isArray(m.water)) m.water.forEach((p, index) => { if (isPoint(p)) out.push({ id: `water:${index}`, type: 'water', index, x: p[0], z: p[1] }); });
 
   const ground = validPoints(m.ground);
@@ -126,9 +134,15 @@ export function buildHandles(model, { clip = null, radiusAngles = {} } = {}) {
 /** Handles of the supports (SPEC_ETAPPE3 9): they win a tie with any other handle and are drawn on top of the others. */
 export const isSupportHandle = (handle) => handle.type === 'support' || handle.type === 'supportEnd';
 
+/** Handles of structure corners (SPEC_ETAPPE5 12): they win a tie against ground/layer handles. */
+export const isStructureHandle = (handle) => handle.type === 'structure';
+
+// open question (order 32): handle tie-break priority is supports (SPEC_ETAPPE3 9) > structure corners (SPEC_ETAPPE5 12) > ground/other handles.
+export const handlePriority = (handle) => (isSupportHandle(handle) ? 2 : isStructureHandle(handle) ? 1 : 0);
+
 /**
- * The handle that is caught at the pixel (sx, sy), or null: the nearest one within `catchPx`; with the same distance the
- * handle of a support wins (SPEC_ETAPPE3 9), else the one that is earlier in the list (the order of the table of 6.1).
+ * The handle that is caught at the pixel (sx, sy), or null: the nearest one within `catchPx`; with the same distance
+ * higher priority wins (supports > structure corners > others), else the one that is earlier in the list.
  * `toScreen(x, z)` gives [sx, sy] of a world point.
  */
 export function pickHandle(handles, sx, sy, toScreen, catchPx = CATCH_PX) {
@@ -137,7 +151,7 @@ export function pickHandle(handles, sx, sy, toScreen, catchPx = CATCH_PX) {
   for (const handle of handles) {
     const [hx, hy] = toScreen(handle.x, handle.z);
     const distance = Math.hypot(hx - sx, hy - sy);
-    if (distance <= catchPx && (distance < bestDistance || (distance === bestDistance && isSupportHandle(handle) && !isSupportHandle(best)))) {
+    if (distance <= catchPx && (distance < bestDistance || (distance === bestDistance && handlePriority(handle) > handlePriority(best)))) {
       best = handle;
       bestDistance = distance;
     }
@@ -164,16 +178,25 @@ export function editFields(handle) {
   return [{ key: 'x', value: handle.x }, { key: 'z', value: handle.z }];
 }
 
-/** Handles whose point can be deleted: the points of ground, layer boundaries, water line and polylines. */
-export const canDeleteHandle = (handle) => handle.type === 'ground' || handle.type === 'layer' || handle.type === 'water' || handle.type === 'poly';
+/** Handles whose point can be deleted: the points of ground, layer boundaries, structures, water line and polylines. */
+export const canDeleteHandle = (handle) => handle.type === 'ground' || handle.type === 'layer' || handle.type === 'structure' || handle.type === 'water' || handle.type === 'poly';
 
-/** The list of points that a ground, layer, water or polyline handle belongs to (in the model), or null. */
+/** The list of points that a ground, layer, structure, water or polyline handle belongs to (in the model), or null. */
 function pointList(model, handle) {
   if (handle.type === 'poly') return Array.isArray(model.surfaces) && isObject(model.surfaces[handle.surface]) ? model.surfaces[handle.surface].points : null;
+  if (handle.type === 'structure') return Array.isArray(model.structures) && isObject(model.structures[handle.structure]) ? model.structures[handle.structure].polygon : null;
   if (handle.type === 'ground') return model.ground;
   if (handle.type === 'layer') return model.layers && model.layers[handle.layer] ? model.layers[handle.layer].top : null;
   if (handle.type === 'water') return model.water;
   return null;
+}
+
+/** True when a raw polygon list ends with a duplicate of its first point. */
+function hasClosingDuplicate(list) {
+  if (!Array.isArray(list) || list.length < 2) return false;
+  const first = list[0];
+  const last = list[list.length - 1];
+  return isPoint(first) && isPoint(last) && Math.hypot(last[0] - first[0], last[1] - first[1]) <= 1e-9;
 }
 
 /**
@@ -185,12 +208,18 @@ export function setHandleValues(model, handle, values) {
   switch (handle.type) {
     case 'ground':
     case 'layer':
+    case 'structure':
     case 'water':
     case 'poly': {
       const list = pointList(model, handle);
       if (!Array.isArray(list) || !Array.isArray(list[handle.index])) return false;
+      const syncClose = handle.type === 'structure' && handle.index === 0 && hasClosingDuplicate(list);
       if (has('x')) list[handle.index][0] = values.x;
       if (has('z')) list[handle.index][1] = values.z;
+      if (syncClose) {
+        if (has('x')) list[list.length - 1][0] = values.x;
+        if (has('z')) list[list.length - 1][1] = values.z;
+      }
       return true;
     }
     case 'load': {
@@ -236,21 +265,66 @@ export function setHandleValues(model, handle, values) {
   }
 }
 
-/** Delete the point of a ground, layer, water or polyline handle. true when a point was deleted. */
+/** Delete the point of a ground, layer, structure, water or polyline handle. true when a point was deleted. */
 export function deleteHandlePoint(model, handle) {
   if (!canDeleteHandle(handle)) return false;
   const list = pointList(model, handle);
   if (!Array.isArray(list) || handle.index < 0 || handle.index >= list.length) return false;
+  const dropClose = handle.type === 'structure' && handle.index === 0 && hasClosingDuplicate(list);
   list.splice(handle.index, 1);
+  if (dropClose && list.length > 0) list.pop();
   return true;
 }
 
-// ---------- lines: ground, layer boundaries, water line ----------
+/**
+ * Snap a screen position (sx, sy) to the nearest ground node, layer node or other structure corner
+ * within `catchPx` pixels (SPEC_ETAPPE5 12). Returns [x, z] or null.
+ */
+export function snapToNodes(model, sx, sy, toScreen, { exclude = null, catchPx = CATCH_PX } = {}) {
+  const m = isObject(model) ? model : {};
+  let best = null;
+  let bestDist = Infinity;
+  const check = (p) => {
+    if (!isPoint(p)) return;
+    const [nx, ny] = toScreen(p[0], p[1]);
+    const d = Math.hypot(nx - sx, ny - sy);
+    if (d <= catchPx && d < bestDist) {
+      best = [p[0], p[1]];
+      bestDist = d;
+    }
+  };
+  if (Array.isArray(m.ground)) for (const p of m.ground) check(p);
+  if (Array.isArray(m.layers)) {
+    m.layers.forEach((layer, k) => {
+      if (k > 0 && isObject(layer) && Array.isArray(layer.top)) for (const p of layer.top) check(p);
+    });
+  }
+  for (const st of drawableStructures(m)) {
+    st.points.forEach((p, idx) => {
+      if (exclude && exclude.structure === st.index && exclude.index === idx) return;
+      check(p);
+    });
+  }
+  return best;
+}
 
-/** The lines of the model on which a point can be inserted, in the order ground, layer boundaries, water line, polylines. */
-export function lineTargets(model) {
+// ---------- lines: structures, ground, layer boundaries, water line ----------
+
+/** Closed edge targets of drawable structures (for inserting corners on double click). */
+export function structureTargets(model) {
   const m = isObject(model) ? model : {};
   const out = [];
+  for (const st of drawableStructures(m)) {
+    const raw = m.structures[st.index].polygon;
+    out.push({ type: 'structure', structure: st.index, id: `structure:${st.index}`, points: raw, count: st.points.length, closed: true });
+  }
+  return out;
+}
+
+/** The lines of the model on which a point can be inserted, in the order structures, ground, layer boundaries, water line, polylines. */
+export function lineTargets(model) {
+  const m = isObject(model) ? model : {};
+  const out = [...structureTargets(m)];
   if (Array.isArray(m.ground)) out.push({ type: 'ground', id: 'ground', points: m.ground });
   if (Array.isArray(m.layers)) m.layers.forEach((layer, k) => { if (k > 0 && isObject(layer) && Array.isArray(layer.top)) out.push({ type: 'layer', layer: k, id: `layer:${k}`, points: layer.top }); });
   if (Array.isArray(m.water)) out.push({ type: 'water', id: 'water', points: m.water });
@@ -269,15 +343,17 @@ export function distanceToSegment(px, py, ax, ay, bx, by) {
 
 /**
  * The segment of the lines that lies at the pixel (sx, sy) within `tolPx`: { target, index } (the segment between point
- * `index` and `index + 1`), or null. The nearest segment wins; with the same distance the earlier line.
+ * `index` and `index + 1`, wrapping to 0 when `target.closed` is true), or null. The nearest segment wins; with the same distance the earlier line.
  */
 export function hitSegment(targets, sx, sy, toScreen, tolPx = LINE_CATCH_PX) {
   let best = null;
   let bestDistance = Infinity;
   for (const target of targets) {
-    for (let i = 0; i + 1 < target.points.length; i++) {
+    const n = target.count !== undefined ? target.count : target.points.length;
+    const segs = target.closed ? n : n - 1;
+    for (let i = 0; i < segs; i++) {
       const a = target.points[i];
-      const b = target.points[i + 1];
+      const b = target.points[(i + 1) % n];
       if (!isPoint(a) || !isPoint(b)) continue;
       const [ax, ay] = toScreen(a[0], a[1]);
       const [bx, by] = toScreen(b[0], b[1]);
@@ -312,26 +388,38 @@ export function hitSupport(shapes, sx, sy, toScreen, tolPx = LINE_CATCH_PX) {
 }
 
 /**
- * The point to insert between the neighbours a and b ([x, z] each) for a double click at world x: x is the place of the
- * click, snapped to the grid width `step` (when given) if the snapped value stays strictly between the neighbours, else
- * not snapped; z lies on the line between a and b. When even the click is not between them (vertical segment, click
- * beyond the end) x is moved to the nearest neighbour's x, so the shape never changes.
+ * The point to insert between the neighbours a and b ([x, z] each) for a double click at world x (and optional z for vertical
+ * or steeply sloped edges such as structure walls): x (or z on steeper edges when z is provided) is snapped to `step` if the
+ * snapped value stays strictly between the neighbours; the other coordinate lies on the segment a -> b.
  */
-export function insertionPoint(a, b, x, step = null) {
+export function insertionPoint(a, b, x, step = null, z = null) {
+  const dx = b[0] - a[0];
+  const dz = b[1] - a[1];
+  if (z !== null && z !== undefined && Math.abs(dz) > Math.abs(dx)) {
+    const lo = Math.min(a[1], b[1]);
+    const hi = Math.max(a[1], b[1]);
+    const snapped = step ? snapValue(z, step) : z;
+    let zs = snapped > lo && snapped < hi ? snapped : z;
+    if (!(zs > lo && zs < hi)) zs = Math.min(Math.max(z, lo), hi);
+    const xs = dz === 0 ? a[0] : a[0] + (dx * (zs - a[1])) / dz;
+    return [xs, zs];
+  }
   const lo = Math.min(a[0], b[0]);
   const hi = Math.max(a[0], b[0]);
   const snapped = step ? snapValue(x, step) : x;
   let xs = snapped > lo && snapped < hi ? snapped : x;
   if (!(xs > lo && xs < hi)) xs = Math.min(Math.max(x, lo), hi);
-  const dx = b[0] - a[0];
-  const z = dx === 0 ? a[1] : a[1] + ((b[1] - a[1]) * (xs - a[0])) / dx;
-  return [xs, z];
+  const zs = dx === 0 ? a[1] : a[1] + (dz * (xs - a[0])) / dx;
+  return [xs, zs];
 }
 
-/** Insert the point for a double click on the segment `hit` ({ target, index }) at world x. Returns the new point. */
-export function insertOnSegment(hit, x, step = null) {
+/** Insert the point for a double click on the segment `hit` ({ target, index }) at world x (and optional z). Returns the new point. */
+export function insertOnSegment(hit, x, step = null, z = null) {
   const { points } = hit.target;
-  const point = insertionPoint(points[hit.index], points[hit.index + 1], x, step);
+  const n = hit.target.count !== undefined ? hit.target.count : points.length;
+  const a = points[hit.index];
+  const b = points[(hit.index + 1) % n];
+  const point = insertionPoint(a, b, x, step, z);
   points.splice(hit.index + 1, 0, point);
   return point;
 }

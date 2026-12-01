@@ -2,13 +2,14 @@
 // slice table of the circle that the tab Slices shows. Values and rounding as in the overview (8.1) and the slice
 // table (8.3). No DOM access.
 
-import { overviewTable } from './result-view.js';
+import { overviewTable, hasStructures } from './result-view.js';
 import { METHODS } from './result-state.js';
-import { formatCoordinate, formatFactor, formatAngle, formatPoint, formatForce } from './numbers.js';
+import { formatCoordinate, formatFactor, formatAngle, formatPoint, formatForce, formatNumber } from './numbers.js';
 import { resultHasSupportLists, supportsView, SUPPORT_RESULT_COLUMNS, SUPPORT_NUMERIC_COLUMNS } from './supports-result.js';
 import { sliceColumnsFor, columnHead, displayRows, resolveSurface, describeSurface } from './slices-table.js';
 import { FACTOR_DEFAULTS } from './supports-edit.js';
 import { surfaceCodeKey } from './draw-snap.js';
+import { resultHasWalls, wallsView } from './wall-result.js';
 
 const pad = (n) => String(n).padStart(2, '0');
 
@@ -176,6 +177,63 @@ export function supportFactorCells(model, id) {
 }
 
 /**
+ * Inputs of the document (SPEC_ETAPPE5 13): the structures and the restrictions of the search.
+ *   model   the model of the result (every change of the model discards the result, lib/result-state.js)
+ * Returns null when the model has neither (the document is as before), else
+ *   structures    { head, rows, numeric } one row per structure: id, name, gamma_B, corners as entered; null without structures
+ *   restrictions  [{ label, value }]: minimum weight, x range of the entry, x range of the exit; each only when it is set
+ */
+export function documentInputs({ model, t }) {
+  // open question (order 34): the spec does not give the layout. One row per structure with all its corners in one cell; gamma_B and
+  // the minimum weight unrounded as entered, coordinates with 2 decimals (SPEC_ETAPPE2 5.3).
+  const structures = hasStructures(model) ? {
+    head: [t('ui.col.id'), t('ui.col.name'), 'γ_B [kN/m³]', t('ui.doc.corners')],
+    rows: model.structures.map((s) => [String(s.id ?? ''), String(s.name ?? ''), formatNumber(s.gamma), (Array.isArray(s.polygon) ? s.polygon : []).map(formatPoint).join(', ')]),
+    numeric: [false, false, true, false],
+  } : null;
+  const search = (model && model.search) || {};
+  const restrictions = [];
+  if (Number.isFinite(search.minWeight)) restrictions.push({ label: `${t('ui.search.minWeight')} [kN/m]`, value: formatNumber(search.minWeight) });
+  for (const key of ['entry', 'exit']) {
+    const range = search[key];
+    if (range) restrictions.push({ label: t(`ui.search.${key}`), value: t('ui.doc.range', { from: formatCoordinate(range.xMin), to: formatCoordinate(range.xMax) }) });
+  }
+  return structures || restrictions.length ? { structures, restrictions } : null;
+}
+
+/**
+ * Wall sliding section of the result document ("Gleiten (SIA 267, GZ Typ 2)", SPEC_ETAPPE5 26, order 36):
+ * null when the result has no walls, else { title, labels, walls } with each wall's inputs, factors,
+ * K_h coefficients, force list, base joint & sliding verification, verdict, codes and warnings.
+ */
+// open question (order 36): the result document has no single-surface ("Einzelflächen") table (SPEC_ETAPPE2 8.5
+// specifies only the head and slice table for the chosen surface), and SPEC_ETAPPE5 1.3 explicitly excludes weight
+// from the document head; therefore item 3a adds the weight column to the overview's single-surface table only.
+export function documentWalls({ model, result, t }) {
+  if (!resultHasWalls(result)) return null;
+  const walls = wallsView({ result, model, t }).map(({ forces, pressure, ...rest }) => ({
+    ...rest,
+    pressure: pressure ? { head: pressure.head, rows: pressure.rows, numeric: pressure.numeric } : null,
+    forces: forces ? { head: forces.head, rows: forces.rows, numeric: forces.numeric } : null,
+  }));
+  return {
+    title: t('ui.doc.wall.title'),
+    labels: {
+      inputs: t('ui.doc.wall.inputs'),
+      factors: t('ui.doc.wall.factors'),
+      extraLoads: t('ui.wall.extraLoads'),
+      kh: t('ui.wallres.khTitle'),
+      pressure: t('ui.wallres.pressureTitle'),
+      forces: t('ui.wallres.forces'),
+      verification: t('ui.wallres.verification'),
+      verdict: t('ui.col.verdict'),
+      warnings: t('ui.warnings.title'),
+    },
+    walls,
+  };
+}
+
+/**
  * Slice table of the document: the surface that the tab Slices shows (method and target) and its calculated table.
  *   target   { kind: 'critical' } | { kind: 'single', id }
  *   slices   state.rs.slices: { key, status: 'loading' | 'ok' | 'invalid' | 'error', result?, code?, message? } or null
@@ -196,11 +254,14 @@ export function documentTable({ result, method, target, slices, t }) {
   if (slices.status === 'error') return { kind: 'invalid', which, circle, code: slices.code, text: t(slices.code, { message: slices.message }) };
   if (slices.status === 'invalid') return { kind: 'invalid', which, circle, code: slices.result.code, text: t(surfaceCodeKey(slices.result.code, resolved)) };
   const rows = displayRows(slices.result.slices || [], 3, { stresses: true });
+  const columns = sliceColumnsFor(slices.result.slices, { stresses: true });
   return {
     kind: 'table',
     which,
     circle,
-    head: ['#', ...sliceColumnsFor(slices.result.slices, { stresses: true }).map(columnHead)],
+    head: ['#', ...columns.map(columnHead)],
     rows: rows.map((row, i) => [String(i + 1), ...row]),
+    // with W_B the table is set narrower in print, so that it fits the width of the page (style.css)
+    ...(columns.some((col) => col.key === 'WB') ? { narrow: true } : {}),
   };
 }

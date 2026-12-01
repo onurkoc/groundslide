@@ -17,6 +17,7 @@ import { pointToInput, xToInput } from './model.js';
 
 const MIN_STEP = 0.005; // SPEC 7.4: stop when the largest step is below this (m)
 const MAX_MOVES_PER_LEVEL = 10000; // safety net against endless moves
+const RANGE_TOL = 1e-9; // tolerance for search.entry / search.exit range boundaries
 export const KNEE_RADIUS_OFFSET = 0.0001; // SPEC 7.2: knee radius = |M - P| - offset (circle stays on the R < |M - P| side)
 
 /** Method (evaluation) needed for a search target. */
@@ -33,8 +34,8 @@ const methodOf = (target) => (target === 'bishop' || target === 'spencer' ? targ
  * (slices with the force sums). Bishop and Janbu give I_SUPPORT_SPENCER_ONLY for every
  * geometrically valid circle (4.5), also if no element cuts the circle.
  */
-export function evaluateCircle(m, circle, methods) {
-  return evaluateGeometry(m, buildSlicesNormalized(m, circle), methods);
+export function evaluateCircle(m, circle, methods, constraints = null) {
+  return evaluateGeometry(m, buildSlicesNormalized(m, circle), methods, constraints);
 }
 
 /**
@@ -44,9 +45,52 @@ export function evaluateCircle(m, circle, methods) {
  * supports only Spencer (SPEC_ETAPPE4 4.4).
  * A polyline with supports: Bishop gets I_NONCIRCULAR, Janbu I_SUPPORT_SPENCER_ONLY (SPEC_ETAPPE4 4.4).
  */
-export function evaluateSurface(m, surface, methods) {
-  if (!isPolylineSurface(surface)) return evaluateCircle(m, surface, methods);
-  return evaluateGeometry(m, buildSlicesPolylineNormalized(m, surface.points), methods);
+export function evaluateSurface(m, surface, methods, constraints = null) {
+  if (!isPolylineSurface(surface)) return evaluateCircle(m, surface, methods, constraints);
+  return evaluateGeometry(m, buildSlicesPolylineNormalized(m, surface.points), methods, constraints);
+}
+
+/** Build active search restrictions (SPEC_ETAPPE5 5), or null when none are set. */
+function searchConstraints(search, info) {
+  const minWeight = search.minWeight !== undefined && search.minWeight !== null ? search.minWeight : null;
+  const entry = search.entry !== undefined && search.entry !== null ? search.entry : null;
+  const exit = search.exit !== undefined && search.exit !== null ? search.exit : null;
+  if (minWeight === null && entry === null && exit === null) return null;
+  return { minWeight, entry, exit, info };
+}
+
+/** Check search restrictions on a geometrically valid sliced surface (SPEC_ETAPPE5 5). */
+function checkSearchConstraints(g, constraints) {
+  // open question (order 31): relative order among search restrictions is entry -> exit -> minWeight
+  // (all checked after I_THROUGH_STRUCTURE and before the solvers).
+  if (constraints.entry) {
+    const xEntry = xToInput(g.entry[0], constraints.info);
+    if (xEntry < constraints.entry.xMin - RANGE_TOL || xEntry > constraints.entry.xMax + RANGE_TOL) {
+      return {
+        valid: false,
+        code: 'I_ENTRY_OUTSIDE',
+        message: `Entry x=${xEntry} lies outside [${constraints.entry.xMin}, ${constraints.entry.xMax}].`,
+      };
+    }
+  }
+  if (constraints.exit) {
+    const xExit = xToInput(g.exit[0], constraints.info);
+    if (xExit < constraints.exit.xMin - RANGE_TOL || xExit > constraints.exit.xMax + RANGE_TOL) {
+      return {
+        valid: false,
+        code: 'I_EXIT_OUTSIDE',
+        message: `Exit x=${xExit} lies outside [${constraints.exit.xMin}, ${constraints.exit.xMax}].`,
+      };
+    }
+  }
+  if (constraints.minWeight !== null && g.weight < constraints.minWeight) {
+    return {
+      valid: false,
+      code: 'I_TOO_LIGHT',
+      message: `Slip body weight ${g.weight} kN/m is below minWeight ${constraints.minWeight} kN/m.`,
+    };
+  }
+  return null;
 }
 
 /** Options of the methods from the model (calculation frame): k_h, k_v (positive downwards, SPEC_ETAPPE4 7), tolerance, iterations. */
@@ -59,11 +103,19 @@ export function solverOptions(m) {
   };
 }
 
-function evaluateGeometry(m, g, methods) {
+function evaluateGeometry(m, g, methods, constraints = null) {
   const out = { geometry: g, bishop: null, janbu: null, spencer: null };
   if (!g.valid) {
     for (const name of methods) out[name] = { valid: false, code: g.code, message: g.message };
     return out;
+  }
+  if (constraints) {
+    const rejected = checkSearchConstraints(g, constraints);
+    if (rejected) {
+      out.geometry = rejected;
+      for (const name of methods) out[name] = { valid: false, code: rejected.code, message: rejected.message };
+      return out;
+    }
   }
   const opts = solverOptions(m);
   // what the methods take as the shape of the surface: the circle, or for a polyline the moment point (Spencer) and the points (Janbu)
@@ -141,6 +193,7 @@ export function kneeRadiiFor(m, xc, zc) {
 export function runSearch(m, info, methods, search, onProgress) {
   const t0 = performance.now();
   const { grid, radii: nRadii } = search;
+  const constraints = searchConstraints(search, info);
   const nOptimize = optimizePoints(search); // number of points of the optimised polyline, null = no optimisation
   const optimized = (t) => nOptimize !== null && t !== 'bishop'; // bishop stays the circle (SPEC_ETAPPE4 5)
   const targets = [];
@@ -172,7 +225,7 @@ export function runSearch(m, info, methods, search, onProgress) {
       const candidates = radii.map((R) => ({ R, point: null }));
       for (const k of kneeRadiiFor(m, xc, zIn)) candidates.push(k);
       for (const { R, point } of candidates) {
-        const evaluation = evaluateCircle(m, { xc, zc: zIn, R }, methods);
+        const evaluation = evaluateCircle(m, { xc, zc: zIn, R }, methods, constraints);
         for (const name of methods) {
           const r = evaluation[name];
           const c = counts[name];
@@ -211,12 +264,12 @@ export function runSearch(m, info, methods, search, onProgress) {
       (grid.nx > 1 && (b.ix === 0 || b.ix === grid.nx - 1)) || (grid.nz > 1 && (b.iz === 0 || b.iz === grid.nz - 1));
     if (onEdge) warnings.push({ code: 'W_MIN_ON_GRID_EDGE', method: t });
 
-    const ref = refine(m, t, b, [dx, dz, (b.rMax - b.rMin) / nRadii]);
+    const ref = refine(m, t, b, [dx, dz, (b.rMax - b.rMin) / nRadii], constraints);
     let result = ref;
     let evaluations = ref.evaluations;
     // knee refinement (SPEC 7.4, points 5-8): replaces the result only if strictly better
     for (const [point, start] of bestKnee[t]) {
-      const kr = refineKnee(m, t, point, start, [dx, dz]);
+      const kr = refineKnee(m, t, point, start, [dx, dz], constraints);
       evaluations += kr.evaluations;
       if (kr.F < result.F) result = kr;
     }
@@ -239,7 +292,7 @@ export function runSearch(m, info, methods, search, onProgress) {
       announced = true;
       const methodsOf = [methodOf(t)];
       const evaluate = (points) => {
-        const evaluation = evaluateSurface(m, { type: 'polyline', points }, methodsOf);
+        const evaluation = evaluateSurface(m, { type: 'polyline', points }, methodsOf, constraints);
         const F = targetValue(evaluation, t);
         return F === null ? null : { F, evaluation };
       };
@@ -276,7 +329,7 @@ export function runSearch(m, info, methods, search, onProgress) {
 }
 
 /** Local refinement of one target (SPEC 7.4). Steps: [dx, dz, dR]. */
-function refine(m, target, start, steps0) {
+function refine(m, target, start, steps0, constraints = null) {
   const methods = [methodOf(target)];
   let cur = { F: start.F, circle: start.circle, evaluation: start.evaluation };
   let steps = [...steps0];
@@ -295,7 +348,7 @@ function refine(m, target, start, steps0) {
             };
             if (!(circle.R > 0)) continue;
             evaluations++;
-            const evaluation = evaluateCircle(m, circle, methods);
+            const evaluation = evaluateCircle(m, circle, methods, constraints);
             const F = targetValue(evaluation, target);
             if (F !== null && F < (bestNb ? bestNb.F : cur.F)) bestNb = { F, circle, evaluation };
           }
@@ -314,7 +367,7 @@ function refine(m, target, start, steps0) {
  * always follows R = |M - P| - KNEE_RADIUS_OFFSET. 8 neighbours, steps [dx, dz] halved. A neighbour whose R
  * lies outside R_min..R_max of its centre is invalid.
  */
-function refineKnee(m, target, point, start, steps0) {
+function refineKnee(m, target, point, start, steps0, constraints = null) {
   const methods = [methodOf(target)];
   const P = m.ground[point];
   let cur = { F: start.F, circle: start.circle, evaluation: start.evaluation };
@@ -333,7 +386,7 @@ function refineKnee(m, target, point, start, steps0) {
           if (!(R >= rMin && R <= rMax)) continue;
           const circle = { xc, zc, R };
           evaluations++;
-          const evaluation = evaluateCircle(m, circle, methods);
+          const evaluation = evaluateCircle(m, circle, methods, constraints);
           const F = targetValue(evaluation, target);
           if (F !== null && F < (bestNb ? bestNb.F : cur.F)) bestNb = { F, circle, evaluation };
         }
@@ -359,6 +412,7 @@ export function criticalEntry(target, b, info) {
     R: b.circle.R,
     entry: pointToInput(g.entry, info),
     exit: pointToInput(g.exit, info),
+    weight: g.weight,
     crack: crackInInput(g.crack, info),
   };
   if (target === 'bishop') {
@@ -392,6 +446,7 @@ export function criticalEntryPolyline(target, b, info) {
     points: polylineToInput(o.points, info),
     entry: pointToInput(g.entry, info),
     exit: pointToInput(g.exit, info),
+    weight: g.weight,
     crack: crackInInput(g.crack, info),
   };
   if (target === 'spencer') {

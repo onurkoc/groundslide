@@ -5,6 +5,8 @@
 
 import { boundsOf } from './view.js';
 import { effectiveBoundary, extendBoundary, heightAt as coreHeightAt } from '../../core/index.js';
+import { drawableStructures, searchRangeGeometry } from './structures-sketch.js';
+import { wallSketchGeometry } from './wall-sketch.js';
 
 export const MATERIAL_COLORS = 8; // --mat-1 ... --mat-8, used cyclically
 export const MAX_GRID_POINTS = 2000; // above: only the rectangle, no centres
@@ -177,11 +179,16 @@ export function buildSketch(model) {
     return { depth: c.depth, points: ground.map(([x, z]) => [x, z - c.depth]) };
   }, null);
 
-  // frame of the model: ground, bottom, layers, water, loads, search rectangle, centres of single circles, polylines
+  const structures = safely(() => drawableStructures(m), []);
+  const wallGeom = safely(() => wallSketchGeometry(m), []);
+  const searchRanges = safely(() => searchRangeGeometry(m.search, ground), []);
+
+  // frame of the model: ground, bottom, layers, structures, water, loads, search rectangle, centres of single circles, polylines
   const framePoints = [...ground, ...water];
   if (bottom !== null && groundOk) framePoints.push([ground[0][0], bottom], [ground[ground.length - 1][0], bottom]);
   else if (bottom !== null) framePoints.push(...ground.map(([x]) => [x, bottom]));
   for (const l of layers) framePoints.push(...l.points);
+  for (const st of structures) framePoints.push(...st.points);
   for (const l of loads) {
     const z1 = heightAt(ground, l.x1);
     const z2 = heightAt(ground, l.x2);
@@ -192,5 +199,5 @@ export function buildSketch(model) {
   for (const s of surfaces) framePoints.push([s.xc, s.zc]);
   for (const p of polylines) framePoints.push(...p.points);
 
-  return { bounds: boundsOf(framePoints), ground, bottom, clip, layers, layerLines, legend, water, loads, grid, surfaces, polylines, crackZone };
+  return { bounds: boundsOf(framePoints), ground, bottom, clip, layers, layerLines, legend, water, loads, grid, surfaces, polylines, crackZone, structures, wallGeom, searchRanges };
 }

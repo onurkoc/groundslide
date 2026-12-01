@@ -1,0 +1,100 @@
+{
+  "meta": {
+    "name": "W3 retaining wall, sliding in base joint",
+    "description": "Cantilever retaining wall from W1 (simplified from Statik Litti BS 1-1, SPEC_ETAPPE5 25.3) with wall sliding check on B1 (all defaults, active earth pressure). Slope surfaces empty, search off.",
+    "units": "SI",
+    "source": "Hand calculation Claude 30.11.2026 (independent script: Coulomb K_ah 0.349825, E_h 438.607, E_v 159.640, G_M 345.000, G_E 756.680, E_N,d 1396.616, E_T,d 367.517, R_T,d 671.947), entered with Onur approval, SPEC_ETAPPE5 25.3",
+    "date": "2026-11-30"
+  },
+  "ground": [
+    [0, 0],
+    [24, 0],
+    [24, 8],
+    [24.6, 8],
+    [54, 16],
+    [70, 16]
+  ],
+  "bottom": -15,
+  "layers": [
+    {
+      "material": "M1",
+      "top": null
+    },
+    {
+      "material": "M2",
+      "top": [
+        [0, -2.5],
+        [70, -2.5]
+      ]
+    }
+  ],
+  "materials": {
+    "M1": {
+      "name": "Schüttmaterial",
+      "gamma": 20,
+      "gammaSat": 20,
+      "model": "drained",
+      "c": 0,
+      "phi": 30
+    },
+    "M2": {
+      "name": "Kieskoffer und Untergrund (vereinfacht)",
+      "gamma": 20,
+      "gammaSat": 20,
+      "model": "drained",
+      "c": 0,
+      "phi": 35
+    }
+  },
+  "water": null,
+  "loads": [],
+  "seismic": {
+    "kh": 0
+  },
+  "structures": [
+    {
+      "id": "B1",
+      "name": "Winkelmauer",
+      "gamma": 25,
+      "polygon": [
+        [23, 0],
+        [24, 0],
+        [24, 8],
+        [24.6, 8],
+        [24.6, 0],
+        [29, 0],
+        [29, -2],
+        [23, -1]
+      ],
+      "wall": {}
+    }
+  ],
+  "analysis": {
+    "mode": "characteristic",
+    "methods": ["bishop", "janbu", "spencer"],
+    "direction": "auto",
+    "slices": 50,
+    "tolerance": 0.0001,
+    "maxIterations": 100
+  },
+  "partialFactors": {
+    "phi": 1.2,
+    "c": 1.5,
+    "cu": 1.5,
+    "gamma": 1,
+    "G": 1,
+    "Q": 1.3,
+    "R": 1.1
+  },
+  "search": null,
+  "surfaces": [],
+  "expected": {
+    "source": "Hand calculation Claude 30.11.2026, see meta.source and SPEC_ETAPPE5 27a point 9",
+    "date": "2026-11-30",
+    "walls": {
+      "B1": {
+        "utilisation": 0.546944
+      }
+    }
+  }
+}

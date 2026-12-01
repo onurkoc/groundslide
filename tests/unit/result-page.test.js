@@ -13,10 +13,10 @@ const read = (...p) => readFileSync(path.join(root, ...p), 'utf8').replaceAll('\
 const html = read('app', 'index.html');
 const css = read('app', 'style.css');
 
-test('index.html: tabs Overview, Slices, Supports, Messages (inside the tab Result), each with its panel; the message list is in the Messages tab', () => {
+test('index.html: tabs Overview, Slices, Supports, Wall, Messages (inside the tab Result), each with its panel; the message list is in the Messages tab', () => {
   const list = html.slice(html.indexOf('id="result-tabs"'), html.indexOf('id="result-panels"'));
   const tabs = [...list.matchAll(/<button[^>]*role="tab"[^>]*data-tab="(\w+)"[^>]*aria-controls="([\w-]+)"/g)].map((m) => [m[1], m[2]]);
-  assert.deepEqual(tabs, [['overview', 'panel-overview'], ['slices', 'panel-slices'], ['supports', 'panel-supports'], ['messages', 'panel-messages']]); // Supports: SPEC_ETAPPE3 10
+  assert.deepEqual(tabs, [['overview', 'panel-overview'], ['slices', 'panel-slices'], ['supports', 'panel-supports'], ['wall', 'panel-wall'], ['messages', 'panel-messages']]); // Supports: SPEC_ETAPPE3 10, Wall: SPEC_ETAPPE5 26
   for (const [name, panel] of tabs) {
     assert.match(html, new RegExp(`<div role="tabpanel"[^>]*id="${panel}"[^>]*data-panel="${name}"[^>]*aria-labelledby="tab-${name}"`), panel);
     assert.match(html, new RegExp(`id="tab-${name}"`));

@@ -10,17 +10,18 @@ import { heightAt } from './sketch-model.js';
 import { effectiveBoundary } from '../../core/index.js';
 import { slopeDirection, groundBetween } from './supports-sketch.js';
 import { insertSupportAfter } from './supports-edit.js';
+import { insertStructureAfter } from './structures-edit.js';
 import { appendSurface, nextSurfaceId } from './edit.js';
 import { snapEndsToGround, snapToModelEdge } from './draw-snap.js';
 
-/** The kinds in the order of the choice in the tool bar (SPEC_ETAPPE4 12a). */
-export const DRAW_KINDS = ['surface', 'layer', 'water', 'ground', 'nail', 'anchor', 'pile', 'shotcrete'];
+/** The kinds in the order of the choice in the tool bar (SPEC_ETAPPE4 12a, SPEC_ETAPPE5 12). */
+export const DRAW_KINDS = ['surface', 'layer', 'water', 'ground', 'structure', 'nail', 'anchor', 'pile', 'shotcrete'];
 
 /** Lines: the points are open (any number of clicks, double click or Enter ends). */
 export const LINE_KINDS = ['surface', 'layer', 'water', 'ground'];
 
 /** Number of clicks of the kinds with a fixed number; the drawing ends with the last one (no double click). null: open. */
-export const CLICKS = { surface: null, layer: null, water: null, ground: null, nail: 2, anchor: 3, pile: 2, shotcrete: 2 };
+export const CLICKS = { surface: null, layer: null, water: null, ground: null, structure: null, nail: 2, anchor: 3, pile: 2, shotcrete: 2 };
 
 const EPS = 1e-9;
 const DEG = 180 / Math.PI;
@@ -84,6 +85,8 @@ export function acceptPoint(drawing, p, model, tolerance = 0) {
     case 'surface':
     case 'ground':
       return lineStep(drawing, p);
+    case 'structure':
+      return n >= 1 && !(dist(points[n - 1], p) > EPS) ? { ok: false, reason: 'same' } : { ok: true, point: p };
     case 'nail':
       return n === 1 && !(dist(points[0], p) > EPS) ? { ok: false, reason: 'same' } : { ok: true, point: p };
     case 'anchor': {
@@ -127,6 +130,16 @@ export function previewParts(drawing, mouse, model) {
     if (mouse && points.length >= 1) line([points[points.length - 1], mouse]);
     return parts;
   }
+  if (kind === 'structure') {
+    set(points);
+    if (mouse && points.length >= 1) {
+      line([points[points.length - 1], mouse]);
+      if (points.length >= 2) line([mouse, points[0]]); // closing line preview (SPEC_ETAPPE5 12)
+    } else if (!mouse && points.length >= 3) {
+      line([points[points.length - 1], points[0]]);
+    }
+    return parts;
+  }
   if (!points.length) return parts;
   const head = points[0];
   if (kind === 'nail') {
@@ -165,6 +178,9 @@ export function canFinish(drawing, model) {
     if (drawing.points.length < 2) return { ok: false, reason: 'min' };
     if (drawing.kind === 'layer' && !(isObject(model) && Array.isArray(model.layers) && model.layers.length > 0)) return { ok: false, reason: 'layers' };
     return { ok: true };
+  }
+  if (drawing.kind === 'structure') {
+    return drawing.points.length >= 3 ? { ok: true } : { ok: false, reason: 'min3' };
   }
   return isComplete(drawing) ? { ok: true } : { ok: false, reason: 'min' };
 }
@@ -256,6 +272,11 @@ export function applyDrawing(drawing, model, tolerance = isNum(drawing.tolerance
   if (kind === 'ground') {
     model.ground = finishedPolyline(drawing.points);
     return {};
+  }
+  if (kind === 'structure') {
+    const created = insertStructureAfter(model, -1);
+    model.structures[created.index].polygon = drawing.points.map(([x, z]) => [x, z]);
+    return { structure: created.index };
   }
   if (kind === 'water' || kind === 'layer') {
     const line = width ? extendToWidth(finishedPolyline(drawing.points), width) : finishedPolyline(drawing.points);

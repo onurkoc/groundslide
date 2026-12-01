@@ -12,11 +12,15 @@ import { buildExportSvg } from './sketch-export.js';
 import { layoutLabels } from '../lib/label-layout.js';
 import { viewTicks } from '../lib/axes.js';
 import { GRID_CHOICES, gridLines, snapStepFor, isGridChoice, snapValue } from '../lib/grid-step.js';
-import { buildHandles, pickHandle, isSupportHandle, dragValues, editFields, canDeleteHandle, setHandleValues, deleteHandlePoint, lineTargets, hitSegment, hitSupport, insertOnSegment, DRAG_MIN_PX } from '../lib/handles.js';
+import { buildHandles, pickHandle, handlePriority, dragValues, editFields, canDeleteHandle, setHandleValues, deleteHandlePoint, structureTargets, lineTargets, hitSegment, hitSupport, insertOnSegment, snapToNodes, DRAG_MIN_PX, LINE_CATCH_PX } from '../lib/handles.js';
 import { openNodeEditor } from './node-editor.js';
 import { openSupportEditor } from './support-editor.js';
+import { openStructureEditor } from './structure-editor.js';
 import { supportShapes } from '../lib/supports-sketch.js';
 import { applySupportForm } from '../lib/supports-edit.js';
+import { hitStructureInterior } from '../lib/structures-sketch.js';
+import { applyStructureForm } from '../lib/structures-edit.js';
+import { vectorArrowGeometry, filterPressureLabels } from '../lib/wall-sketch.js';
 import { centresVisible, singleMarks, forceLabel, polylineMarks, polylineBody, polylineCut, polylineLabelSpot, circleBody, circleSection, arcPathData } from '../lib/result-sketch.js';
 import { slopeDirection } from '../lib/supports-sketch.js';
 import { DRAW_KINDS, newDrawing, acceptPoint, previewParts, isComplete, canFinish, applyDrawing, drawPoint } from '../lib/drawing.js';
@@ -31,6 +35,8 @@ const SVG_NS = 'http://www.w3.org/2000/svg';
 const ARROW_LENGTH = 26; // px
 const ARROW_SPACING = 26; // px
 const MAX_CIRCLE_PX = 1e5; // larger circles are not drawn (they leave the picture anyway)
+// open question (order 32): inside a structure polygon, edge double-click uses 3 px tolerance so thin wall stems still open the structure editor reliably
+const STRUCTURE_INNER_EDGE_PX = 3;
 
 function s(tag, attrs = {}, children = []) {
   const el = document.createElementNS(SVG_NS, tag);
@@ -75,6 +81,7 @@ export function createSketch({ container, getLang, edit }) {
   let showGrid = true; // switch "Grid" (SPEC_ETAPPE2 6); not saved anywhere
   let snapOn = true; // switch "Snap" (SPEC_ETAPPE2 6, version 1.12): nodes snap to the grid width; independent of "Grid"; not saved anywhere
   let showForces = false; // switch "Forces" (SPEC_ETAPPE3 9): the force per metre at the points of the supports; default off; also in the export; not saved anywhere
+  let searchOpen = false; // Search input panel is open -> draw entry/exit brackets on screen only (SPEC_ETAPPE5 12)
   let supportList = []; // drawn support elements (lib/supports-sketch.js), built from the model at each update
   let gridChoice = 'auto'; // grid width: 'auto' or a fixed width in m (SPEC_ETAPPE2 6); not saved anywhere
   let drawing = null; // drawing mode (SPEC_ETAPPE4 12, 12a): { kind, points, direction, mouse, hint, lastPx } or null; not saved anywhere
@@ -497,6 +504,119 @@ export function createSketch({ container, getLang, edit }) {
     list.forEach((l, i) => svg.append(s('text', { class: l.cls, x: spots[i].x.toFixed(2), y: spots[i].y.toFixed(2) }, [document.createTextNode(l.text)])));
   }
 
+  /** Drawable structures (SPEC_ETAPPE5 12): hatched concrete polygon above soil layers, below ground/loads/supports/surfaces. */
+  function drawStructures(target, view, labelList) {
+    if (!sketch.structures || !sketch.structures.length) return;
+    const parts = [];
+    for (const st of sketch.structures) {
+      parts.push(s('polygon', { class: 'sk-structure', fill: 'url(#sk-structure-hatch)', points: pts(view, st.points) }));
+      if (st.id && st.labelPoint) {
+        const [lx, ly] = worldToScreen(view, st.labelPoint[0], st.labelPoint[1]);
+        if (ok(lx, ly)) labelList.push({ x: lx - (st.id.length * 6.8) / 2, y: ly + 4, text: st.id, cls: 'sk-label sk-structure-label' });
+      }
+    }
+    target.append(s('g', { class: 'sk-structures' }, parts));
+  }
+
+  /** Horizontal brackets for search.entry and search.exit at ground height (screen only, while Search panel is open). */
+  function drawSearchRanges(target, view) {
+    if (!searchOpen || !sketch.searchRanges || !sketch.searchRanges.length) return;
+    const parts = [];
+    for (const r of sketch.searchRanges) {
+      const [sx1, sy] = worldToScreen(view, r.xMin, r.z);
+      const [sx2] = worldToScreen(view, r.xMax, r.z);
+      if (!ok(sx1, sx2, sy)) continue;
+      const by = sy - 10;
+      const tick = 6;
+      const d = Math.abs(sx2 - sx1) < 2
+        ? `M${sx1.toFixed(2)},${(by - 2).toFixed(2)}V${(by + tick).toFixed(2)}`
+        : `M${sx1.toFixed(2)},${(by + tick).toFixed(2)}V${by.toFixed(2)}H${sx2.toFixed(2)}V${(by + tick).toFixed(2)}`;
+      const mid = (sx1 + sx2) / 2;
+      const label = t(r.kind === 'entry' ? 'ui.sketch.rangeEntry' : 'ui.sketch.rangeExit');
+      parts.push(s('g', { class: `sk-range sk-range-${r.kind}` }, [
+        s('path', { d }),
+        s('text', { class: 'sk-label', x: mid.toFixed(2), y: (by - 4).toFixed(2), 'text-anchor': 'middle' }, [document.createTextNode(label)]),
+      ]));
+    }
+    if (parts.length) target.append(s('g', { class: 'sk-ranges' }, parts));
+  }
+
+  /** Wall sliding geometry (SPEC_ETAPPE5 26): highlighted base joint and dashed substitute wall (also in export/document). */
+  function drawWallGeometry(target, view) {
+    if (!sketch.wallGeom || !sketch.wallGeom.length) return;
+    const parts = [];
+    for (const w of sketch.wallGeom) {
+      if (w.substituteWall) {
+        const [a, b] = w.substituteWall;
+        const [x1, y1] = worldToScreen(view, a[0], a[1]);
+        const [x2, y2] = worldToScreen(view, b[0], b[1]);
+        if (ok(x1, y1, x2, y2)) parts.push(s('line', { class: 'sk-wall-sub', x1: x1.toFixed(2), y1: y1.toFixed(2), x2: x2.toFixed(2), y2: y2.toFixed(2) }));
+      }
+      if (w.base) {
+        const [p, f] = w.base;
+        const [x1, y1] = worldToScreen(view, p[0], p[1]);
+        const [x2, y2] = worldToScreen(view, f[0], f[1]);
+        if (ok(x1, y1, x2, y2)) parts.push(s('line', { class: 'sk-wall-base', x1: x1.toFixed(2), y1: y1.toFixed(2), x2: x2.toFixed(2), y2: y2.toFixed(2) }));
+      }
+    }
+    if (parts.length) target.append(s('g', { class: 'sk-wall-geom' }, parts));
+  }
+
+  /** Post-run wall overlay (SPEC_ETAPPE5 26, 26a.2): stacked pressure bands with values on substitute wall, and design force arrows only with "Forces" switch. */
+  function drawWallResult(target, view, labelList) {
+    if (!overlay || !Array.isArray(overlay.walls) || !overlay.walls.length) return;
+    const epParts = [];
+    const epLabels = [];
+    const arrowParts = [];
+    for (const w of overlay.walls) {
+      if (w.diagram && Array.isArray(w.diagram.bands) && w.diagram.bands.length) {
+        const d = w.diagram;
+        for (const band of d.bands) {
+          for (const poly of band.polygons) {
+            const attrs = { class: `sk-wall-ep sk-wall-ep-${band.kind}`, points: pts(view, poly) };
+            if (band.kind === 'extra') attrs.fill = 'url(#sk-wall-extra-hatch)';
+            epParts.push(s('polygon', attrs));
+          }
+        }
+        const anchor = d.backfillSign > 0 ? 'start' : 'end';
+        const offsetX = d.backfillSign * 6;
+        if (d.title) {
+          const [tx, ty] = worldToScreen(view, d.title.x, d.title.z);
+          if (ok(tx, ty)) {
+            epLabels.push(s('text', { class: 'sk-label sk-wall-ep-title', x: tx.toFixed(2), y: (ty - 12).toFixed(2), 'text-anchor': 'middle' }, [document.createTextNode(d.title.text)]));
+          }
+        }
+        const rawScreen = [];
+        for (const lbl of d.labels || []) {
+          const [sx, sy] = worldToScreen(view, lbl.x, lbl.z);
+          if (ok(sx, sy)) rawScreen.push({ x: sx + offsetX, y: sy + 4, text: lbl.text, kind: lbl.kind });
+        }
+        for (const lbl of filterPressureLabels(rawScreen)) {
+          epLabels.push(s('text', { class: `sk-label sk-wall-ep-label${lbl.kind === 'extra' ? ' sk-wall-ep-extra-label' : ''}`, x: lbl.x.toFixed(2), y: lbl.y.toFixed(2), 'text-anchor': anchor }, [document.createTextNode(lbl.text)]));
+        }
+      }
+      if (showForces && Array.isArray(w.arrows)) {
+        for (const a of w.arrows) {
+          const [tipX, tipY] = worldToScreen(view, a.x, a.z);
+          if (!ok(tipX, tipY)) continue;
+          const dx = a.ux;
+          const dy = -a.uz;
+          const { shaft, head, tail } = vectorArrowGeometry(tipX, tipY, dx, dy, a.lengthPx);
+          arrowParts.push(s('g', { class: `sk-wall-force sk-wall-force-${a.kind}` }, [
+            s('line', { x1: shaft[0][0].toFixed(2), y1: shaft[0][1].toFixed(2), x2: shaft[1][0].toFixed(2), y2: shaft[1][1].toFixed(2) }),
+            s('polygon', { points: pointsText(head) }),
+          ]));
+          const lx = tail[0] + (dx < -0.25 ? 6 : dx > 0.25 ? -6 - a.label.length * 6.2 : 6);
+          const ly = tail[1] + (dy < -0.25 ? 12 : dy > 0.25 ? -5 : -4);
+          labelList.push({ x: lx, y: ly, text: a.label, cls: 'sk-label sk-wall-force-label' });
+        }
+      }
+    }
+    if (epParts.length) target.append(s('g', { class: 'sk-wall-ep-group' }, epParts));
+    if (epLabels.length) target.append(s('g', { class: 'sk-wall-ep-labels' }, epLabels));
+    if (arrowParts.length) target.append(s('g', { class: 'sk-wall-forces' }, arrowParts));
+  }
+
   function render() {
     svg.replaceChildren();
     svg.setAttribute('viewBox', `0 0 ${Math.max(size.width, 1)} ${Math.max(size.height, 1)}`);
@@ -505,7 +625,8 @@ export function createSketch({ container, getLang, edit }) {
     handleList = [];
     if (!sketch.bounds || size.width <= 0) return;
     paint(svg, view, size);
-    // handles only on the screen: the export and the result document are drawn by paint() alone
+    // search range brackets and handles only on the screen: export and result document are drawn by paint() alone
+    drawSearchRanges(svg, view);
     if (drawing) drawPreview(svg);
     else if (edit && edit.canEdit() && modelRef) {
       handleList = buildHandles(modelRef, { clip: sketch.clip, radiusAngles });
@@ -534,8 +655,9 @@ export function createSketch({ container, getLang, edit }) {
   /** The handles (SPEC_ETAPPE2 6.1) and the coordinate at the node that is dragged. Colours from CSS variables. */
   function drawHandles(target, list) {
     const parts = [];
-    // the handles of the supports are drawn last, so they lie on top (SPEC_ETAPPE3 9)
-    for (const handle of [...list.filter((hd) => !isSupportHandle(hd)), ...list.filter(isSupportHandle)]) {
+    // draw order follows tie-break priority: regular handles -> structure corners -> supports on top
+    const ordered = [...list].sort((a, b) => handlePriority(a) - handlePriority(b));
+    for (const handle of ordered) {
       const [x, y] = worldToScreen(view, handle.x, handle.z);
       if (!ok(x, y) || x < -20 || y < -20 || x > size.width + 20 || y > size.height + 20) continue;
       const active = hoverId === handle.id || (drag && drag.active && drag.handle && drag.handle.id === handle.id);
@@ -564,6 +686,18 @@ export function createSketch({ container, getLang, edit }) {
 
     const defs = s('defs');
     if (sketch.clip) defs.append(s('clipPath', { id: 'sk-clip' }, [s('polygon', { points: pts(view, sketch.clip) })]));
+    if (sketch.structures && sketch.structures.length) {
+      defs.append(s('pattern', { id: 'sk-structure-hatch', patternUnits: 'userSpaceOnUse', width: 8, height: 8, patternTransform: 'rotate(45)' }, [
+        s('rect', { class: 'sk-structure-bg', width: 8, height: 8 }),
+        s('line', { class: 'sk-structure-line', x1: 0, y1: 0, x2: 0, y2: 8 }),
+      ]));
+    }
+    if (overlay && Array.isArray(overlay.walls) && overlay.walls.some((w) => w.diagram && w.diagram.bands.some((b) => b.kind === 'extra'))) {
+      defs.append(s('pattern', { id: 'sk-wall-extra-hatch', patternUnits: 'userSpaceOnUse', width: 7, height: 7, patternTransform: 'rotate(-45)' }, [
+        s('rect', { class: 'sk-wall-ep-extra-bg', width: 7, height: 7 }),
+        s('line', { class: 'sk-wall-ep-extra-line', x1: 0, y1: 0, x2: 0, y2: 7 }),
+      ]));
+    }
     svg.append(defs);
 
     if (sketch.layers.length) {
@@ -575,6 +709,9 @@ export function createSketch({ container, getLang, edit }) {
     drawGridLines(svg, view, size);
     drawContour(svg, view);
     drawSlipBody(svg, view);
+    const structureLabels = [];
+    drawStructures(svg, view, structureLabels);
+    drawWallGeometry(svg, view);
 
     // bottom
     if (sketch.bottom !== null && sketch.ground.length) {
@@ -633,8 +770,9 @@ export function createSketch({ container, getLang, edit }) {
     }
     drawResultCircles(svg, view, labels);
     drawCracks(svg, view);
+    drawWallResult(svg, view, labels);
     drawSupportPoints(svg, view, labels);
-    drawLabels(svg, [...labels, ...singleLabels]);
+    drawLabels(svg, [...labels, ...singleLabels, ...structureLabels]);
     drawAxes(svg, view, size);
   }
 
@@ -720,6 +858,10 @@ export function createSketch({ container, getLang, edit }) {
   function worldAt(e) {
     const [sx, sy] = pointer(e);
     const [x, z] = screenToWorld(view, sx, sy);
+    if (drawing && drawing.kind === 'structure' && snapOn) {
+      const node = snapToNodes(modelRef, sx, sy, toScreen);
+      if (node) return node;
+    }
     const step = snapStep();
     const p = step ? [snapValue(x, step), snapValue(z, step)] : [x, z];
     if (!drawing) return p;
@@ -730,7 +872,7 @@ export function createSketch({ container, getLang, edit }) {
   /** The line under the sketch that says what to do: lines (and the slip surface) and the kinds with fixed clicks have their own. */
   function showDrawNote() {
     drawNote.hidden = drawing === null;
-    const fixed = { nail: 'Nail', anchor: 'Anchor', pile: 'Pile', shotcrete: 'Shotcrete' };
+    const fixed = { structure: 'Structure', nail: 'Nail', anchor: 'Anchor', pile: 'Pile', shotcrete: 'Shotcrete' };
     drawNote.textContent = drawing ? t(fixed[drawing.kind] ? `ui.sketch.drawHelp${fixed[drawing.kind]}` : 'ui.sketch.drawHelp') : '';
   }
 
@@ -803,6 +945,7 @@ export function createSketch({ container, getLang, edit }) {
     ignoreDblUntil = Date.now() + 500;
     if (next.focus && edit.focusPath) edit.focusPath(next.focus); // a new layer: the area Layers opens at its material
     if (next.support !== undefined) openSupportField(next.support, anchor); // like a double click on the element (SPEC_ETAPPE3 9)
+    if (next.structure !== undefined) openStructureField(next.structure, anchor); // like a double click inside the structure (SPEC_ETAPPE5 12)
   }
 
   function setHover(id) {
@@ -821,12 +964,18 @@ export function createSketch({ container, getLang, edit }) {
     drag = { kind: handle ? 'handle' : 'pan', handle, startX: e.clientX, startY: e.clientY, lastX: e.clientX, lastY: e.clientY, active: false };
   });
 
-  /** Move the node under the pointer: the value goes into the model (snapped to the grid width when the grid is on). */
+  /** Move the node under the pointer: the value goes into the model (snapped to nodes/grid when snap is on). */
   function moveNode(e) {
     const [sx, sy] = pointer(e);
     const [x, z] = screenToWorld(view, sx, sy);
     const handle = drag.handle;
-    const values = dragValues(handle, { x, z }, snapStep());
+    let values;
+    if (handle.type === 'structure' && snapOn) {
+      const node = snapToNodes(modelRef, sx, sy, toScreen, { exclude: { structure: handle.structure, index: handle.index } });
+      values = node ? { x: node[0], z: node[1] } : dragValues(handle, { x, z }, snapStep());
+    } else {
+      values = dragValues(handle, { x, z }, snapStep());
+    }
     if (handle.type === 'radius') radiusAngles = { [handle.index]: Math.atan2(z - handle.cz, x - handle.cx) };
     if (handle.type === 'radius') readout = { id: handle.id, text: t('ui.edit.readoutR', { R: formatCoordinate(values.R) }) };
     else if (handle.type === 'load' || handle.type === 'supportEnd') readout = { id: handle.id, text: t('ui.edit.readoutX', { x: formatCoordinate(values.x) }) }; // only x moves
@@ -948,8 +1097,26 @@ export function createSketch({ container, getLang, edit }) {
     });
   }
 
-  // double click: on a handle the input field, on a support element its field (also on the band of shotcrete, which lies on the ground line:
-  // SPEC_ETAPPE3 9), on a line (ground, layer boundary, water line) a new point, elsewhere nothing
+  /** Double click inside a structure (or after drawing one): floating field for ID, Name, gamma_B (SPEC_ETAPPE5 12). */
+  function openStructureField(index, anchor) {
+    const structure = Array.isArray(modelRef.structures) ? modelRef.structures[index] : null;
+    if (!structure) return;
+    closeEditor();
+    editor = openStructureEditor({
+      host: canvas,
+      anchor,
+      structure,
+      lang: getLang(),
+      onApply: (form) => edit.commit((model) => applyStructureForm(model, index, form)),
+      onClose: () => {
+        editor = null;
+        canvas.focus();
+      },
+    });
+  }
+
+  // double click: on a handle the input field, on a structure edge a new corner, inside a structure its property field
+  // (precedence over supports and lines at that spot: SPEC_ETAPPE5 12), on a support its field, on a line a new point
   canvas.addEventListener('dblclick', (e) => {
     if (drawing) {
       e.preventDefault();
@@ -965,13 +1132,27 @@ export function createSketch({ container, getLang, edit }) {
       openEditor(handle);
       return;
     }
+    const [x, z] = screenToWorld(view, sx, sy);
+    const interior = hitStructureInterior(sketch.structures, x, z);
+    const edgeTol = interior ? STRUCTURE_INNER_EDGE_PX : LINE_CATCH_PX;
+    if (hitSegment(structureTargets(modelRef), sx, sy, toScreen, edgeTol)) {
+      const step = snapStep();
+      edit.commit((model) => {
+        const hit = hitSegment(structureTargets(model), sx, sy, toScreen, edgeTol);
+        if (hit) insertOnSegment(hit, x, step, z);
+      });
+      return;
+    }
+    if (interior) {
+      openStructureField(interior.index, { x: sx, y: sy });
+      return;
+    }
     const support = hitSupport(supportList, sx, sy, toScreen); // before the lines: a band of shotcrete lies on the ground line
     if (support) {
       openSupportField(support.shape.index, { x: sx, y: sy });
       return;
     }
     if (!hitSegment(lineTargets(modelRef), sx, sy, toScreen)) return;
-    const [x] = screenToWorld(view, sx, sy);
     const step = snapStep();
     edit.commit((model) => {
       const hit = hitSegment(lineTargets(model), sx, sy, toScreen);
@@ -1099,6 +1280,13 @@ export function createSketch({ container, getLang, edit }) {
       renderBar();
       renderLegend();
       renderResultLegend();
+      render();
+    },
+    /** Show entry/exit search range brackets on screen while the Search panel is open (SPEC_ETAPPE5 12). */
+    setSearchOpen(open) {
+      const next = Boolean(open);
+      if (next === searchOpen) return;
+      searchOpen = next;
       render();
     },
     getView: () => ({ ...view }),

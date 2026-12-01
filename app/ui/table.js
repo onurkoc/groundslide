@@ -58,6 +58,7 @@ export function editableTable(ctx, { path, columns, count, rowPath, cells, onIns
 
   return h('div', { class: 'table-block', 'data-path': path }, [
     count === 0 ? h('p', { class: 'hint', text: ctx.t('ui.table.empty') }) : h('div', { class: 'table-wrap' }, [table]),
+    h('span', { class: 'field-error', hidden: true }),
     h('div', { class: 'table-actions' }, [
       h('button', { type: 'button', class: 'btn btn-small', 'data-path': `${path}:add`, onClick: () => onInsert(count - 1) }, [
         h('span', { text: `+ ${addLabel || ctx.t('ui.table.add')}` }),

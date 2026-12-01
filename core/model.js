@@ -1,8 +1,17 @@
 // Model validation and normalisation (SPEC chapters 3 and 4).
 // Pure functions, no DOM or browser access.
 
-import { heightAt } from './geometry.js';
-import { effectiveBoundary } from './layers.js';
+import {
+  STRUCTURE_TOUCH_TOL,
+  closePolygon,
+  heightAt,
+  isSimplePolygon,
+  linearOn,
+  polygonAreaCentroid,
+  polygonIntersectionAreaCentroid,
+} from './geometry.js';
+import { effectiveBoundary, withEffectiveLayerTops } from './layers.js';
+import { validateWallGeometry, validateWallSyntax } from './wall/validate.js';
 
 const TOL = 1e-9;
 
@@ -400,17 +409,97 @@ function validateModelInput(model) {
         err('E_SEARCH_INVALID', 'search.optimize must be an object whose points is an integer >= 3 (default 11).', 'search.optimize');
       }
     }
+    // search restrictions (SPEC_ETAPPE5 5): minWeight >= 0 or null; entry/exit { xMin, xMax } with xMin <= xMax or null
+    if (isObject(s) && s.minWeight !== undefined && s.minWeight !== null) {
+      if (!isNum(s.minWeight) || s.minWeight < 0) {
+        err('E_SEARCH_INVALID', 'search.minWeight must be null or a number >= 0.', 'search.minWeight');
+      }
+    }
+    for (const key of ['entry', 'exit']) {
+      if (isObject(s) && s[key] !== undefined && s[key] !== null) {
+        const r = s[key];
+        if (!isObject(r) || !isNum(r.xMin) || !isNum(r.xMax) || !(r.xMin <= r.xMax)) {
+          err('E_SEARCH_INVALID', `search.${key} must be null or { xMin, xMax } with numeric xMin <= xMax.`, `search.${key}`);
+        }
+      }
+    }
   }
 
   // ---- supports (SPEC_ETAPPE3 2); missing or [] = no message ----
   validateSupports(model, { groundOk, ground, xMin, xMax }, err);
+
+  // ---- structures (SPEC_ETAPPE5 3); missing, null or [] = no structures ----
+  validateStructures(model, { groundOk, ground, xMin, xMax }, err);
 
   // ---- unit weight of water ----
   if (model.gammaW !== undefined && model.gammaW !== null && (!isNum(model.gammaW) || !(model.gammaW > 0))) {
     err('E_GAMMAW_INVALID', 'gammaW must be a number > 0.', 'gammaW');
   }
 
+  // ---- geometry-dependent wall checks (SPEC_ETAPPE5 19.3, 20.2, 20.3, 21.2, 24) ----
+  // Only run when ground, bottom, layers, materials, direction are valid and the structure passed Teil A.
+  validateWallsGeometry(model, errors, err);
+
   return { valid: errors.length === 0, errors };
+}
+
+const WALL_PREREQ_ERROR_CODES = new Set([
+  'E_GROUND_INVALID',
+  'E_GROUND_ORDER',
+  'E_BOTTOM_MISSING',
+  'E_BOTTOM_ABOVE_GROUND',
+  'E_LAYERS_MISSING',
+  'E_LAYER_TOP_FIRST',
+  'E_LAYER_TOP_MISSING',
+  'E_LAYER_ORDER',
+  'E_LAYER_CROSS',
+  'E_MATERIAL_UNKNOWN',
+  'E_MATERIAL_INVALID',
+  'E_DIRECTION_INVALID',
+  'E_DIRECTION_AUTO',
+  'E_STRUCTURES_INVALID',
+]);
+
+const STRUCTURE_BLOCKING_CODES = new Set([
+  'E_STRUCTURE_ID',
+  'E_STRUCTURE_GAMMA',
+  'E_STRUCTURE_POLYGON',
+  'E_STRUCTURE_OUTSIDE',
+  'E_STRUCTURE_ABOVE_GROUND',
+  'E_STRUCTURE_OVERLAP',
+  'E_WALL_INVALID',
+]);
+
+function validateWallsGeometry(model, errors, err) {
+  if (!Array.isArray(model.structures) || model.structures.length === 0) return;
+  if (!isObject(model.analysis)) return;
+  if (errors.some((e) => WALL_PREREQ_ERROR_CODES.has(e.code))) return;
+  const dir = model.analysis.direction;
+  if (dir !== 'auto' && dir !== 'right' && dir !== 'left') return;
+
+  for (let i = 0; i < model.structures.length; i++) {
+    const st = model.structures[i];
+    if (!isObject(st) || st.wall === undefined || st.wall === null || !isObject(st.wall)) continue;
+    const prefix = `structures[${i}]`;
+    // SPEC 19.3: wall on a structure that failed Teil A (or has E_WALL_INVALID) is skipped.
+    const blocked = errors.some(
+      (e) =>
+        (e.path === prefix || e.path.startsWith(`${prefix}.`)) &&
+        STRUCTURE_BLOCKING_CODES.has(e.code),
+    );
+    if (blocked) continue;
+    const label = typeof st.id === 'string' && st.id.trim() !== '' ? `structure "${st.id}"` : prefix;
+    const minimal = {
+      ground: model.ground,
+      bottom: model.bottom,
+      layers: model.layers,
+      materials: model.materials,
+      analysis: { direction: dir },
+      structures: [st],
+    };
+    const norm = withEffectiveLayerTops(normalizeModel(minimal).model);
+    validateWallGeometry(norm, norm.structures[0], label, `${prefix}.wall`, err);
+  }
 }
 
 const SUPPORT_TYPES = ['nail', 'anchor', 'pile', 'shotcrete'];
@@ -601,6 +690,160 @@ function validateNailBond(bond, path, num, err) {
   }
 }
 
+/**
+ * Check the optional `structures` list (SPEC_ETAPPE5 3). Nothing is repaired.
+ * `ctx` = { groundOk, ground, xMin, xMax } of the ground check above.
+ */
+function validateStructures(model, ctx, err) {
+  const list = model.structures;
+  if (list === undefined || list === null) return;
+  if (!Array.isArray(list)) {
+    err('E_STRUCTURES_INVALID', 'structures must be a list or null.', 'structures');
+    return;
+  }
+  if (list.length === 0) return;
+
+  const ids = new Set();
+  const validPolys = [];
+  const hasBottom = isNum(model.bottom);
+
+  Array.from(list).forEach((st, i) => {
+    const path = `structures[${i}]`;
+    if (!isObject(st)) {
+      // open question (order 31): non-object entry in structures reported as E_STRUCTURES_INVALID
+      err('E_STRUCTURES_INVALID', `${path} must be an object.`, path);
+      return;
+    }
+
+    const hasId = typeof st.id === 'string' && st.id.trim() !== '';
+    const label = hasId ? `structure "${st.id}"` : path;
+    if (!hasId) {
+      err('E_STRUCTURE_ID', `${path}.id must be a non-empty text.`, `${path}.id`);
+    } else if (ids.has(st.id)) {
+      err('E_STRUCTURE_ID', `structure "${st.id}": duplicate id.`, `${path}.id`);
+    } else {
+      ids.add(st.id);
+    }
+
+    if (!isNum(st.gamma) || !(st.gamma > 0)) {
+      err('E_STRUCTURE_GAMMA', `${label}: gamma must be a number > 0.`, `${path}.gamma`);
+    }
+
+    // Wall sliding syntax check (SPEC_ETAPPE5 Teil C, 24)
+    if (st.wall !== undefined && st.wall !== null) {
+      validateWallSyntax(st.wall, label, `${path}.wall`, err);
+    }
+
+    // Rule 3.2.1: closed simple polygon, >= 3 points, finite coords, area > 1e-6 m^2
+    if (!Array.isArray(st.polygon) || st.polygon.length === 0 || !Array.from(st.polygon).every(isPoint)) {
+      err('E_STRUCTURE_POLYGON', `${label}: polygon must be a list of [x, z] numeric points.`, `${path}.polygon`);
+      return;
+    }
+    const poly = closePolygon(st.polygon);
+    if (poly.length < 3 || !isSimplePolygon(poly) || !(polygonAreaCentroid(poly).area > 1e-6)) {
+      err(
+        'E_STRUCTURE_POLYGON',
+        `${label}: polygon must be simple, have at least 3 points and area > 1e-6 m^2.`,
+        `${path}.polygon`,
+      );
+      return;
+    }
+
+    // Rule 3.2.2: all points within model width and above bottom
+    let insideX = true;
+    let aboveBottom = true;
+    if (ctx.groundOk) {
+      for (const [x] of poly) {
+        if (x < ctx.xMin - TOL || x > ctx.xMax + TOL) {
+          insideX = false;
+          break;
+        }
+      }
+    }
+    if (hasBottom) {
+      for (const [, z] of poly) {
+        if (!(z > model.bottom)) {
+          aboveBottom = false;
+          break;
+        }
+      }
+    }
+    if (!insideX || !aboveBottom) {
+      err(
+        'E_STRUCTURE_OUTSIDE',
+        `${label}: polygon points must lie within model width and above bottom.`,
+        `${path}.polygon`,
+      );
+    }
+
+    // Rule 3.2.3: no point of the polygon more than t_B = 0.001 m above the ground line
+    // Checked at all polygon vertices and at intersections of polygon edges with vertical lines through ground points.
+    // At vertical ground segments the higher ground height counts.
+    if (ctx.groundOk && polygonAboveGround(poly, ctx.ground, ctx.xMin, ctx.xMax)) {
+      err(
+        'E_STRUCTURE_ABOVE_GROUND',
+        `${label}: polygon lies more than ${STRUCTURE_TOUCH_TOL} m above the ground line.`,
+        `${path}.polygon`,
+      );
+    }
+
+    validPolys.push({ id: hasId ? st.id : path, index: i, polygon: poly });
+  });
+
+  // Rule 3.2.4: no two structures overlap (shared edges allowed)
+  for (let i = 0; i < validPolys.length; i++) {
+    for (let j = i + 1; j < validPolys.length; j++) {
+      if (polygonIntersectionAreaCentroid(validPolys[i].polygon, validPolys[j].polygon).area > 1e-9) {
+        err(
+          'E_STRUCTURE_OVERLAP',
+          `structure "${validPolys[j].id}" overlaps structure "${validPolys[i].id}".`,
+          `structures[${validPolys[j].index}]`,
+        );
+      }
+    }
+  }
+}
+
+/**
+ * True when any polygon vertex or edge lies more than STRUCTURE_TOUCH_TOL above the ground line
+ * (SPEC_ETAPPE5 3.2.3). At vertical ground segments, the higher ground height counts for points
+ * and vertical edges on that x; non-vertical edge pieces are compared against the linear ground
+ * segment over each sub-interval between ground vertices.
+ */
+function polygonAboveGround(poly, ground, xMin, xMax) {
+  for (const [x, z] of poly) {
+    if (x < xMin - TOL || x > xMax + TOL) continue;
+    const zg = heightAt(ground, x, 'max');
+    if (Number.isFinite(zg) && z > zg + STRUCTURE_TOUCH_TOL) return true;
+  }
+  const n = poly.length;
+  for (let i = 0; i < n; i++) {
+    let a = poly[i];
+    let b = poly[(i + 1) % n];
+    if (Math.abs(b[0] - a[0]) < 1e-12) continue; // vertical edge: endpoints already checked against max ground
+    if (a[0] > b[0]) [a, b] = [b, a];
+    const xa = Math.max(a[0], xMin);
+    const xb = Math.min(b[0], xMax);
+    if (!(xb - xa > 1e-12)) continue;
+    const xs = [xa, xb];
+    for (const gp of ground) {
+      if (gp[0] > xa + 1e-12 && gp[0] < xb - 1e-12) xs.push(gp[0]);
+    }
+    xs.sort((u, v) => u - v);
+    const slope = (b[1] - a[1]) / (b[0] - a[0]);
+    const zEdge = (x) => a[1] + slope * (x - a[0]);
+    for (let k = 0; k < xs.length - 1; k++) {
+      const p = xs[k];
+      const q = xs[k + 1];
+      if (!(q - p > 1e-12)) continue;
+      const [gza, gzb] = linearOn(ground, p, q);
+      if (Number.isFinite(gza) && zEdge(p) > gza + STRUCTURE_TOUCH_TOL) return true;
+      if (Number.isFinite(gzb) && zEdge(q) > gzb + STRUCTURE_TOUCH_TOL) return true;
+    }
+  }
+  return false;
+}
+
 /** Throw a ModelError when the model is invalid. */
 export function assertValidModel(model) {
   const { valid, errors } = validateModel(model);
@@ -635,6 +878,10 @@ export function resolveDirection(model) {
 export function normalizeModel(model) {
   const direction = resolveDirection(model);
   const copy = structuredClone(model);
+  // Close structure polygons (drop duplicate last vertex, SPEC_ETAPPE5 3.1) regardless of mirroring.
+  if (Array.isArray(copy.structures)) {
+    copy.structures = copy.structures.map((st) => ({ ...st, polygon: closePolygon(st.polygon) }));
+  }
   if (direction === 'right') {
     copy.analysis.direction = 'right';
     return { model: copy, mirrored: false, direction };
@@ -649,6 +896,21 @@ export function normalizeModel(model) {
     copy.supports = copy.supports.map((s) =>
       s.type === 'shotcrete' ? { ...s, x1: 0 - s.x2, x2: 0 - s.x1 } : { ...s, x: 0 - s.x },
     );
+  }
+  // Structures (SPEC_ETAPPE5 3.4, 18, 21.2): mirror polygons and wall force extraLoads x -> -x, Fx -> -Fx.
+  if (Array.isArray(copy.structures)) {
+    copy.structures = copy.structures.map((st) => {
+      const mirrored = { ...st, polygon: mirrorPoints(st.polygon) };
+      if (st.wall && Array.isArray(st.wall.extraLoads)) {
+        mirrored.wall = {
+          ...st.wall,
+          extraLoads: st.wall.extraLoads.map((ld) =>
+            ld && ld.kind === 'force' ? { ...ld, x: 0 - ld.x, Fx: 0 - ld.Fx } : ld,
+          ),
+        };
+      }
+      return mirrored;
+    });
   }
   copy.analysis.direction = 'right';
   return { model: copy, mirrored: true, direction };

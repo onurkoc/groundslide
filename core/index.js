@@ -10,10 +10,12 @@ import { CODE_SURFACE_POINTS, isPolylineSurface, polylinePointsProblem, polyline
 import { supportsOutput } from './supports.js';
 import { withEffectiveLayerTops } from './layers.js';
 import { spencerSliceStresses } from './spencer.js';
+import { analyzeWall, analyzeWalls, hasWallChecks } from './wall/index.js';
 
 export { validateModel, ModelError } from './model.js';
 export { effectiveBoundary, extendBoundary } from './layers.js';
 export { heightAt } from './geometry.js';
+export { analyzeWall };
 
 /** Validate, apply partial factors, normalise, effective layer boundaries (SPEC 4 v1.8). Throws ModelError for invalid input. */
 function prepare(model) {
@@ -100,6 +102,7 @@ function surfaceResult(model, m, info, surface) {
     valid: true,
     entry: inp.entry,
     exit: inp.exit,
+    weight: g.weight,
     results,
     slices: inp.slices,
     crack: crackOutput(inp.crack),
@@ -178,5 +181,9 @@ export function analyze(model, options) {
     id: surf.id,
     ...surfaceResult(model, m, info, isPolylineSurface(surf) ? surf : { xc: surf.xc, zc: surf.zc, R: surf.R }),
   }));
+
+  if (hasWallChecks(model)) {
+    result.walls = analyzeWalls(model);
+  }
   return result;
 }

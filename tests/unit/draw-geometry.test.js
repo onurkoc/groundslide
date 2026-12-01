@@ -41,8 +41,8 @@ const b1 = () => structuredClone(loadBenchmark('B1_homogeneous'));
 // ------------------------------------------------------------ the choice
 
 test('the choice: slip surface, layer boundary, water line, ground, nail, anchor, pile, shotcrete; the fixed kinds end with their last click', () => {
-  assert.deepEqual(DRAW_KINDS, ['surface', 'layer', 'water', 'ground', 'nail', 'anchor', 'pile', 'shotcrete']);
-  assert.deepEqual(CLICKS, { surface: null, layer: null, water: null, ground: null, nail: 2, anchor: 3, pile: 2, shotcrete: 2 });
+  assert.deepEqual(DRAW_KINDS, ['surface', 'layer', 'water', 'ground', 'structure', 'nail', 'anchor', 'pile', 'shotcrete']);
+  assert.deepEqual(CLICKS, { surface: null, layer: null, water: null, ground: null, structure: null, nail: 2, anchor: 3, pile: 2, shotcrete: 2 });
   for (const kind of DRAW_KINDS) for (const lang of ['de', 'en']) assert.ok(MESSAGES[lang][`ui.draw.kind.${kind}`], `${lang}:${kind}`);
   assert.equal(MESSAGES.de['ui.draw.kind.surface'], 'Gleitfläche');
   const sketch = read('app', 'ui', 'sketch.js');
@@ -350,6 +350,7 @@ test('every kind is ONE step of the history: undo gives the model before the dra
     ['layer', b3(), [[10, 20], [90, 20]]],
     ['water', b1(), [[10, 30], [90, 30]]],
     ['ground', b1(), [[0, 30], [60, 40], [130, 40]]],
+    ['structure', b1(), [[48, 30], [50, 30], [50, 26], [48, 26]]],
     ['nail', b1(), [[60, 38], [72, 32]]],
     ['anchor', b1(), [[60, 38], [70, 32], [90, 26]]],
     ['pile', b1(), [[100, 50], [100, 40]]],

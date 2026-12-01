@@ -25,8 +25,9 @@ test('sectionForPath: examples', () => {
   assert.equal(sectionForPath('[0]'), null);
 });
 
-test('all areas of SPEC_ETAPPE2 5.1, the area Supports (SPEC_ETAPPE3 8) and the area Tension crack (SPEC_ETAPPE4 11) are reachable', () => {
-  assert.equal(SECTIONS.length, 14);
+test('all areas of SPEC_ETAPPE2 5.1, Supports (SPEC_ETAPPE3 8), Tension crack (SPEC_ETAPPE4 11) and Structures (SPEC_ETAPPE5 11.1) are reachable', () => {
+  assert.equal(SECTIONS.length, 15);
+  assert.equal(SECTIONS[SECTIONS.indexOf('layers') + 1], 'structures'); // Structures follow Layers, before Water
   assert.equal(SECTIONS[SECTIONS.indexOf('loads') + 1], 'supports'); // Supports follow Loads
   for (const s of SECTIONS) assert.ok(SECTIONS.includes(s));
 });
