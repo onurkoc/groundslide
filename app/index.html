@@ -4,7 +4,19 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
-  <title>GroundSlide</title>
+  <title>GroundSlide – 2D slope stability in the browser</title>
+  <meta name="description" content="Slope stability with the limit equilibrium method: Bishop, Janbu and Spencer, circular and polyline slip surfaces, supports, verification to SIA 267. No data upload.">
+  <link rel="canonical" href="https://groundslide.onurkoc.net/app/">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Onur Koç – Engineering Apps">
+  <meta property="og:title" content="GroundSlide – 2D slope stability in the browser">
+  <meta property="og:description" content="Slope stability with the limit equilibrium method: Bishop, Janbu and Spencer, circular and polyline slip surfaces, supports, verification to SIA 267. No data upload.">
+  <meta property="og:url" content="https://groundslide.onurkoc.net/app/">
+  <meta property="og:image" content="https://groundslide.onurkoc.net/app/og.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="GroundSlide – 2D slope stability: Bishop, Janbu, Spencer, SIA 267">
+  <meta name="twitter:card" content="summary_large_image">
   <script>
     // Apply a stored light/dark choice before the first paint (same key as app/lib/theme.js).
     try {
@@ -58,9 +70,22 @@
     </div>
 
     <a class="licence-link" id="licence-link" href="https://github.com/onurkoc/groundslide/blob/main/LICENSE" target="_blank" rel="noopener" data-i18n="ui.licence.link" data-i18n-title="ui.licence.title"></a>
+    <nav class="app-links" data-i18n-aria-label="ui.links.label">
+      <a href="https://cv.onurkoc.net">Onur Koç</a>
+      <a href="https://apps.onurkoc.net" data-i18n="ui.links.apps"></a>
+      <a href="validation.html" data-i18n="ui.links.validation"></a>
+      <a href="https://www.linkedin.com/in/onur-koc-2ba17020/">LinkedIn</a>
+      <a href="https://github.com/onurkoc/groundslide/issues">Feedback</a>
+    </nav>
   </header>
 
-  <main class="layout" id="layout">
+  <div class="view-switch segmented" role="group" id="view-switch" data-i18n-aria-label="ui.view.label">
+      <button type="button" data-view-choice="input" aria-pressed="false" data-i18n="ui.inputs"></button>
+      <button type="button" data-view-choice="graphic" aria-pressed="true" data-i18n="ui.view.graphic"></button>
+      <button type="button" data-view-choice="result" aria-pressed="false"><span data-i18n="ui.result"></span><span class="tab-badge" id="view-badge" hidden></span></button>
+    </div>
+
+  <main class="layout" id="layout" data-view="graphic">
     <aside class="inputs" id="inputs" data-i18n-aria-label="ui.inputs">
       <h2 class="visually-hidden" data-i18n="ui.inputs"></h2>
       <!-- input areas of SPEC_ETAPPE2 5.1; the bodies are built by app/ui/inputs.js -->

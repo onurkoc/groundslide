@@ -16,6 +16,7 @@ import { createDxfDialog } from './ui/dxf-dialog.js';
 import { appendDxfStructures } from './lib/structures-edit.js';
 import { createSketch } from './ui/sketch.js';
 import { createTabs } from './ui/tabs.js';
+import { createMobileView } from './ui/mobile-view.js';
 import { createMenu } from './ui/menu.js';
 import { createHistory, snapshotModel, modelFromSnapshot } from './lib/history.js';
 import { fillPrintDocument, clearPrintDocument } from './ui/print-doc.js';
@@ -79,6 +80,7 @@ let sketch;
 let dxfDialog;
 let controller;
 let mainTabs; // right side: Sketch | Result (not saved anywhere)
+let mobileView; // narrow screens: input, graphic or result
 let resultTabs; // inside Result: Overview, Slices, Messages
 const history = createHistory(); // undo and redo of the model (SPEC_ETAPPE2 6.1); emptied by New and Open, not stored
 let graphicMenu; // menu of "Export graphic": PNG or SVG
@@ -122,6 +124,10 @@ function renderMessageList() {
   outer.hidden = problems === 0;
   outer.replaceChildren(document.createTextNode(String(problems)), hiddenText(translate(state.lang, 'ui.tab.messages')));
   outer.classList.toggle('is-error', hasError);
+  const view = $('view-badge'); // and on the switch of narrow screens
+  view.hidden = problems === 0;
+  view.textContent = String(problems);
+  view.classList.toggle('is-error', hasError);
 }
 
 /** Text for screen readers only, after a visible number. */
@@ -337,6 +343,7 @@ function startRun() {
   if (!state.validation.valid) return;
   state.status = [];
   state.run = null;
+  mobileView.leaveInput();
   setRunning(true);
   renderMessageList();
   controller.start(state.model); // a failure to start comes back through onError
@@ -422,6 +429,7 @@ export function setModel(model, { dirty = false, status = [] } = {}) {
   state.status = status;
   dispatchResult({ type: 'model-changed' }); // New and Open discard the result
   mainTabs.select('sketch'); // start, New and Open show the sketch (SPEC_ETAPPE2 1.3)
+  mobileView.leaveInput();
   inputs.reset();
   history.clear(); // New and Open empty the list of steps
   sketch.update(state.model);
@@ -714,7 +722,8 @@ for (const el of document.querySelectorAll('[data-icon]')) el.prepend(icon(el.da
 graphicMenu = createMenu({ button: $('btn-graphic'), menu: $('graphic-menu'), onSelect: exportGraphic });
 initSplitter($('splitter'), $('layout'));
 sketch = createSketch({ container: $('sketch'), getLang: () => state.lang, edit: sketchEdit });
-mainTabs = createTabs({ list: $('main-tabs'), panels: $('main-panels'), onSelect: () => ensureSlices() });
+mainTabs = createTabs({ list: $('main-tabs'), panels: $('main-panels'), onSelect: (id) => { mobileView.tabChanged(id); ensureSlices(); } });
+mobileView = createMobileView({ layout: $('layout'), list: $('view-switch'), tabs: mainTabs, resultTab: 'result' });
 resultTabs = createTabs({ list: $('result-tabs'), panels: $('result-panels'), onSelect: () => ensureSlices() });
 controller = createRunController({
   createWorker: () => new Worker(new URL('./worker.js', import.meta.url), { type: 'module' }),
@@ -741,9 +750,15 @@ inputs = createInputs({
   onSearchToggle: (open) => sketch.setSearchOpen(open),
   onImportDxf: () => { if (!state.running && state.model) dxfDialog.open(); },
 });
+const focusField = inputs.focusPath;
+inputs.focusPath = (path) => { // on narrow screens the input comes to the front first
+  mobileView.showInput();
+  focusField(path);
+};
 sketch.setSearchOpen(inputs.isSearchOpen());
 applyTheme();
 applyTranslations(document, state.lang);
 renderToggles();
 setModel(createNewModel(state.lang), { status: [] });
 renderAll();
+startRun(); // the first page shows the calculated example; New and Open are not calculated by themselves

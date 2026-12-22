@@ -1183,3 +1183,18 @@ dialog.dxf-dialog::backdrop { background: var(--color-backdrop); }
 .wall-summary dt { color: var(--color-text-muted); font-size: var(--font-size-s); }
 .wall-summary dd { margin: 0 0 var(--space-1); font-weight: 600; }
 .wall-kh-details > summary { cursor: pointer; color: var(--color-text-muted); font-size: var(--font-size-s); font-weight: 600; padding: var(--space-1) 0; }
+
+/* ---------- links of the header; one view at a time below 900 px (input, graphic, result) ---------- */
+
+.app-links { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3); font-size: var(--font-size-s); }
+.app-links a { color: var(--color-text-muted); }
+.app-links a:hover { color: var(--color-accent); }
+.view-switch { display: none; }
+@media screen and (max-width: 899.98px) {
+  .view-switch { display: flex; position: sticky; top: var(--space-2); z-index: 5; margin: var(--space-3) var(--space-4) 0; }
+  .view-switch button { flex: 1 1 0; min-height: 44px; }
+  .layout[data-view="input"] .output { display: none; }
+  .layout[data-view="graphic"] .inputs,
+  .layout[data-view="result"] .inputs { display: none; }
+  .main-tabs { display: none; } /* the switch above does the same */
+}

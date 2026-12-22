@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>GroundSlide – method, limits, validation</title>
+  <meta name="description" content="GroundSlide: methods used, limits of the calculation and what has been compared with other calculations.">
+  <link rel="canonical" href="https://groundslide.onurkoc.net/app/validation.html">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="validation.css">
+  <script type="module" src="validation.js"></script>
+</head>
+<body>
+  <main class="doc-page">
+    <div class="doc-bar">
+      <a href="./">← GroundSlide</a>
+      <div class="segmented" role="group" aria-label="Sprache / Language" id="lang-switch">
+        <button type="button" data-lang="de" lang="de" aria-pressed="false">DE</button>
+        <button type="button" data-lang="en" lang="en" aria-pressed="true">EN</button>
+      </div>
+    </div>
+      <article lang="en" data-page-lang="en">
+        <h1>Method, limits, validation</h1>
+        <p>GroundSlide calculates the stability of slopes in 2D with the limit equilibrium method (method of slices). As of December 2026.</p>
+        <h2>Method</h2>
+        <ul>
+          <li>Bishop simplified, Janbu simplified and corrected, Spencer</li>
+          <li>Circles and polylines as slip surfaces; polylines only with Janbu and Spencer</li>
+          <li>Characteristic mode (global factor of safety) and SIA 267 mode (partial factors)</li>
+          <li>Nails, anchors, piles and shotcrete are calculated with Spencer only</li>
+        </ul>
+        <h2>Limits</h2>
+        <ul>
+          <li>Plane model, no three-dimensional effect</li>
+          <li>No water above the ground, no rapid drawdown</li>
+          <li>No check of the supports themselves, for example steel section, head plate or punching</li>
+          <li>For walls: sliding on the base, but no bearing failure, no overturning and no sliding under seismic load</li>
+          <li>No slip surfaces through a structure</li>
+        </ul>
+        <h2>Compared</h2>
+        <ul>
+          <li>With a commercial program: homogeneous and layered soil, water line, undrained soil, surcharge, seismic load, nails, anchors, piles, polyline and tension crack</li>
+          <li>With published verification cases and two hand calculations</li>
+          <li>Criterion of these reference cases: difference of the factor of safety at most 0.005 for a fixed surface and 0.02 for the search</li>
+          <li>Not every method has a reference value in every case; supports and tension crack are compared with Spencer only</li>
+        </ul>
+        <h2>Open</h2>
+        <ul>
+          <li>Slopes with walls and sliding on the base have not yet been compared with another program</li>
+          <li>Shotcrete as a support is covered by automated tests only</li>
+          <li>In an extended comparison with published cases (November 2026), 53 of 71 values were within the tolerance. 18 values are marked for clarification; some of these models were rebuilt from incomplete information</li>
+        </ul>
+        <p>The engineer is responsible for checking the plausibility of the results and for knowing the limits of the method.</p>
+      </article>
+      <article lang="de" data-page-lang="de" hidden>
+        <h1>Methode, Grenzen, Validierung</h1>
+        <p>GroundSlide berechnet die Standsicherheit von Böschungen in 2D nach dem Grenzgleichgewichtsverfahren (Lamellenverfahren). Stand Dezember 2026.</p>
+        <h2>Methode</h2>
+        <ul>
+          <li>Bishop vereinfacht, Janbu vereinfacht und korrigiert, Spencer</li>
+          <li>Kreise und Polylinien als Gleitflächen; Polylinien nur mit Janbu und Spencer</li>
+          <li>Modus charakteristisch (globaler Sicherheitsfaktor) und Modus SIA 267 (Partialfaktoren)</li>
+          <li>Nägel, Anker, Pfähle und Spritzbeton werden nur mit Spencer gerechnet</li>
+        </ul>
+        <h2>Grenzen</h2>
+        <ul>
+          <li>Ebenes Modell, keine räumliche Wirkung</li>
+          <li>Kein Wasser über dem Gelände, keine rasche Spiegelabsenkung</li>
+          <li>Kein Nachweis der Stützmittel selbst, zum Beispiel Stahlquerschnitt, Kopfplatte oder Durchstanzen</li>
+          <li>Bei Mauern: Gleiten in der Sohlfuge, aber kein Grundbruch, kein Kippen und kein Gleiten unter Erdbeben</li>
+          <li>Keine Gleitflächen durch ein Bauwerk</li>
+        </ul>
+        <h2>Verglichen</h2>
+        <ul>
+          <li>Mit einem kommerziellen Programm: homogener und geschichteter Boden, Wasserlinie, undrainierter Boden, Auflast, Erdbeben, Nägel, Anker, Pfähle, Polylinie und Zugriss</li>
+          <li>Mit veröffentlichten Verifikationsfällen und zwei Handrechnungen</li>
+          <li>Kriterium dieser Referenzfälle: Abweichung des Sicherheitsfaktors höchstens 0,005 bei fester Gleitfläche und 0,02 bei der Suche</li>
+          <li>Nicht jedes Verfahren hat in jedem Fall einen Referenzwert; Stützmittel und Zugriss sind nur mit Spencer verglichen</li>
+        </ul>
+        <h2>Offen</h2>
+        <ul>
+          <li>Böschungen mit Mauern und das Gleiten in der Sohlfuge sind noch nicht mit einem anderen Programm verglichen</li>
+          <li>Spritzbeton als Stützmittel ist nur durch automatische Tests geprüft</li>
+          <li>In einem erweiterten Vergleich mit veröffentlichten Fällen (November 2026) lagen 53 von 71 Werten innerhalb der Toleranz. 18 Werte sind zur Klärung markiert; ein Teil dieser Modelle ist aus unvollständigen Angaben nachgebaut</li>
+        </ul>
+        <p>Die Ingenieurin oder der Ingenieur prüft die Plausibilität der Ergebnisse und muss die Grenzen des Verfahrens kennen.</p>
+      </article>
+  </main>
+</body>
+</html>

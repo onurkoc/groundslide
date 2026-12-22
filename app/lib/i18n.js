@@ -27,6 +27,11 @@ export const MESSAGES = {
 
     // --- input areas (SPEC_ETAPPE2 5.1) ---
     'ui.inputs': 'Eingabe',
+    'ui.view.label': 'Ansicht',
+    'ui.view.graphic': 'Grafik',
+    'ui.links.label': 'Links',
+    'ui.links.apps': 'Alle Apps',
+    'ui.links.validation': 'Methode und Validierung',
     'ui.section.project': 'Projekt',
     'ui.section.ground': 'Gelände',
     'ui.section.bottom': 'Unterkante',
@@ -582,6 +587,11 @@ export const MESSAGES = {
 
     // --- input areas (SPEC_ETAPPE2 5.1) ---
     'ui.inputs': 'Input',
+    'ui.view.label': 'View',
+    'ui.view.graphic': 'Graphic',
+    'ui.links.label': 'Links',
+    'ui.links.apps': 'All apps',
+    'ui.links.validation': 'Method and validation',
     'ui.section.project': 'Project',
     'ui.section.ground': 'Ground surface',
     'ui.section.bottom': 'Bottom',

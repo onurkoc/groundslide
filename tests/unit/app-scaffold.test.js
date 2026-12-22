@@ -146,13 +146,26 @@ function appFiles(exts, dir = '') {
   return out;
 }
 
+// addresses that are not loaded by the page: links a visitor can follow, canonical address and preview image (metadata)
+const PAGE_ADDRESSES = [
+  'https://cv.onurkoc.net',
+  'https://apps.onurkoc.net',
+  'https://www.linkedin.com/in/onur-koc-2ba17020/',
+  'https://github.com/onurkoc/groundslide/issues',
+  'https://groundslide.onurkoc.net/app/og.png',
+  'https://groundslide.onurkoc.net/app/validation.html',
+  'https://groundslide.onurkoc.net/app/',
+];
+
 test('app/: no external resources (no CDN, no packages)', () => {
   const files = appFiles(['.html', '.css', '.js']);
   assert.ok(files.length >= 15, `files: ${files.length}`);
   for (const f of files) {
     // the SVG namespace in JS is an identifier, not a resource
     // the one other address is the link to the licence (SPEC_ETAPPE4 13a): a link the user can follow, not a resource that is loaded
-    const src = stripComments(read(f)).replace('http://www.w3.org/2000/svg', '').replace('http://www.w3.org/1998/Math/MathML', '').replaceAll('https://github.com/onurkoc/groundslide/blob/main/LICENSE', '');
+    let page = stripComments(read(f));
+    if (f.endsWith('.html')) for (const url of PAGE_ADDRESSES) page = page.replaceAll(`"${url}"`, '""');
+    const src = page.replace('http://www.w3.org/2000/svg', '').replace('http://www.w3.org/1998/Math/MathML', '').replaceAll('https://github.com/onurkoc/groundslide/blob/main/LICENSE', '');
     assert.doesNotMatch(src, /https?:\/\//, f);
     assert.doesNotMatch(src, /\bimport\s+[^;]*from\s+'[^./]/, f);
   }
