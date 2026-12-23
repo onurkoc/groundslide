@@ -150,6 +150,7 @@ function appFiles(exts, dir = '') {
 const PAGE_ADDRESSES = [
   'https://cv.onurkoc.net',
   'https://apps.onurkoc.net',
+  'https://apps.onurkoc.net/privacy',
   'https://www.linkedin.com/in/onur-koc-2ba17020/',
   'https://github.com/onurkoc/groundslide/issues',
   'https://groundslide.onurkoc.net/app/og.png',
