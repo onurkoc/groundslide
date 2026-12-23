@@ -8,16 +8,21 @@ const STEP = 16;
 export function initSplitter(splitter, layout) {
   const defaultWidth = parseFloat(getComputedStyle(layout).getPropertyValue('--input-width')) || 420;
   const maxWidth = () => Math.max(MIN_WIDTH, layout.clientWidth - MIN_OUTPUT_WIDTH);
-  let width = defaultWidth;
+  let width = defaultWidth; // as shown
+  let chosen = defaultWidth; // as set by the user: a narrow window limits only the shown width
 
-  const set = (w) => {
+  const show = (w) => {
     width = Math.min(Math.max(w, MIN_WIDTH), maxWidth());
     layout.style.setProperty('--input-width', `${width}px`);
     splitter.setAttribute('aria-valuemin', String(MIN_WIDTH));
     splitter.setAttribute('aria-valuemax', String(Math.round(maxWidth())));
     splitter.setAttribute('aria-valuenow', String(Math.round(width)));
   };
-  set(defaultWidth);
+  const set = (w) => {
+    show(w);
+    chosen = width;
+  };
+  show(defaultWidth);
 
   splitter.addEventListener('pointerdown', (e) => {
     if (e.button !== 0) return;
@@ -49,5 +54,5 @@ export function initSplitter(splitter, layout) {
     e.preventDefault();
   });
   splitter.addEventListener('dblclick', () => set(defaultWidth));
-  window.addEventListener('resize', () => set(width));
+  window.addEventListener('resize', () => show(chosen));
 }
